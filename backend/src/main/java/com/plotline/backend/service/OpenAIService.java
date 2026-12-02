@@ -733,6 +733,11 @@ public class OpenAIService {
   }
 
   public String ratePortfolio(String portfolioText, String accountType) {
+    return ratePortfolio(portfolioText, accountType, java.util.List.of());
+  }
+
+  /** `fundsToCheck`: mutual fund tickers the symbol directory can't confirm; any that aren't real come back in unknownTickers */
+  public String ratePortfolio(String portfolioText, String accountType, java.util.List<String> fundsToCheck) {
     if (openAIClient == null) {
       return "{\"error\": \"OpenAI not configured\"}";
     }
@@ -745,7 +750,9 @@ public class OpenAIService {
           + "Rate the given portfolio and return ONLY a valid JSON object with no markdown or extra text. "
           + "Required keys: overallScore (number 1-10), letter (grade like A+/B/C-), summary (string), "
           + "breakdown (object with keys diversification, riskBalance, growthPotential, costEfficiency, accountFit, "
-          + "each having score (number 1-10) and comment (string)), suggestions (array of 3 strings).";
+          + "each having score (number 1-10) and comment (string)), suggestions (array of 3 strings)."
+          + (fundsToCheck.isEmpty() ? "" : " Also include unknownTickers: an array of any of these mutual fund tickers "
+              + "that is not a real, currently traded fund (empty if all are real): " + String.join(", ", fundsToCheck) + ".");
 
       String userMessage = accountHint + "\n\nPortfolio:\n" + portfolioText;
 

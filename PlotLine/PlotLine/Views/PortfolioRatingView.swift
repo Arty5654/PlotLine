@@ -259,6 +259,14 @@ struct PortfolioRatingView: View {
                 return
             }
 
+            // a ticker that doesn't exist ("We couldn't find the ticker VTIQ…"): no rating, the reason instead
+            if (response as? HTTPURLResponse)?.statusCode == 400,
+               let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let message = body["error"] as? String {
+                await MainActor.run { self.rating = nil; self.isLoading = false; self.errorText = message }
+                return
+            }
+
             if let decoded = try? JSONDecoder().decode(PortfolioRating.self, from: data) {
                 await MainActor.run { self.rating = decoded; self.isLoading = false }
                 return

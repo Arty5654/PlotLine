@@ -35,6 +35,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 class RateLimitWiringTest {
 
     @MockBean private SmsService smsService;
+    @MockBean private com.plotline.backend.investing.TickerDirectory tickerDirectory; // no download; null = not checked
     @MockBean private OpenAIService openAIService;
     @MockBean private PlaidApi plaidApi;
 
@@ -57,7 +58,7 @@ class RateLimitWiringTest {
     @Test
     @DisplayName("Signed-in user: 50 AI requests a day, the 51st gets 429")
     void aiCapInRealApp() throws Exception {
-        when(openAIService.ratePortfolio(anyString(), anyString())).thenReturn("{\"score\": 7}");
+        when(openAIService.ratePortfolio(anyString(), anyString(), org.mockito.ArgumentMatchers.anyList())).thenReturn("{\"score\": 7}");
         String body = objectMapper.writeValueAsString(Map.of("username", "ailimit", "email", "ailimit@example.com",
                 "phone", "5555550123", "password", "Password1", "acceptedTerms", true));
         JsonNode signUp = objectMapper.readTree(mockMvc.perform(withKey(post("/auth/signup"))

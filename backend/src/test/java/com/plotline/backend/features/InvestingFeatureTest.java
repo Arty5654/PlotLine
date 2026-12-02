@@ -4,10 +4,17 @@ import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.Map;
 
+import com.plotline.backend.investing.TickerDirectory;
+
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
@@ -110,11 +117,37 @@ class InvestingFeatureTest extends FeatureTestBase {
     @Test
     @DisplayName("Portfolio rating comes back from the AI")
     void ratePortfolio() throws Exception {
-        when(openAIService.ratePortfolio(anyString(), anyString())).thenReturn("{\"score\": 8, \"feedback\": \"Well diversified\"}");
+        when(tickerDirectory.check(anyList())).thenReturn(new TickerDirectory.Check(List.of(), List.of()));
+        when(openAIService.ratePortfolio(anyString(), anyString(), anyList())).thenReturn("{\"score\": 8, \"feedback\": \"Well diversified\"}");
         User me = newUser();
         JsonNode result = ok(postJson(me, "/api/llm/portfolio/rate",
                 Map.of("username", me.name(), "portfolio", PORTFOLIO, "account", "BROKERAGE")));
         assertThat(result.toString()).contains("Well diversified");
+        verify(tickerDirectory).check(List.of("VTI", "VXUS", "BND"));
+    }
+
+    @Test
+    @DisplayName("A ticker that doesn't exist: the app is told which, and the AI isn't asked to rate it")
+    void unknownTicker() throws Exception {
+        when(tickerDirectory.check(anyList())).thenReturn(new TickerDirectory.Check(List.of("VTIQ"), List.of()));
+        User me = newUser();
+        JsonNode result = call(postJson(me, "/api/llm/portfolio/rate",
+                Map.of("username", me.name(), "portfolio", "Holdings:\n- VTIQ: 100%", "account", "BROKERAGE")), 400);
+        assertThat(result.get("error").asText()).isEqualTo("We couldn't find the ticker VTIQ. Check the spelling and try again.");
+        verify(openAIService, never()).ratePortfolio(anyString(), anyString(), anyList());
+    }
+
+    @Test
+    @DisplayName("A mutual fund the AI doesn't recognize is refused; one it does is rated")
+    void unknownFund() throws Exception {
+        when(tickerDirectory.check(anyList())).thenReturn(new TickerDirectory.Check(List.of(), List.of("FXAIX", "ZZZZX")));
+        when(openAIService.ratePortfolio(anyString(), anyString(), eq(List.of("FXAIX", "ZZZZX"))))
+                .thenReturn("{\"overallScore\": 7, \"unknownTickers\": [\"zzzzx\", \"VTI\"]}");
+        User me = newUser();
+        JsonNode result = call(postJson(me, "/api/llm/portfolio/rate",
+                Map.of("username", me.name(), "portfolio", "- FXAIX: 50%\n- ZZZZX: 50%", "account", "ROTH_IRA")), 400);
+        // only the funds it was asked about count (a wrong "VTI" from the AI is ignored)
+        assertThat(result.get("error").asText()).isEqualTo("We couldn't find the ticker ZZZZX. Check the spelling and try again.");
     }
 
     @Test

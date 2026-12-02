@@ -65,6 +65,7 @@ abstract class FeatureTestBase {
     /** never the real EIA in tests (not configured unless a test says so) */
     @MockBean protected com.plotline.backend.commute.EiaPrices eia;
     @MockBean protected ExternalDataClient externalDataClient; // never call the real NewsAPI / USDA from tests
+    @MockBean protected com.plotline.backend.investing.TickerDirectory tickerDirectory; // never download Nasdaq's list
     @SpyBean protected PushService pushService; // real, but tests can check what would be pushed
     @MockBean protected com.plotline.backend.push.ApnsClient apnsClient; // never send real pushes from tests
 

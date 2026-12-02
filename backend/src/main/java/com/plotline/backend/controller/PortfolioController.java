@@ -1,5 +1,7 @@
 package com.plotline.backend.controller;
 
+import com.plotline.backend.investing.TickerDirectory;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import com.plotline.backend.service.OpenAIService;
@@ -152,6 +154,18 @@ public class PortfolioController {
         return ResponseEntity.ok("Reverted to original portfolio");
     }
 
+    // real tickers (optional: web-layer tests have none)
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private TickerDirectory tickers;
+
+    /** "We couldn't find XYZQ…": the app shows this instead of a rating */
+    static ResponseEntity<Map<String, Object>> unknownTickers(List<String> unknown) {
+        String message = unknown.size() == 1
+            ? "We couldn't find the ticker " + unknown.get(0) + ". Check the spelling and try again."
+            : "We couldn't find these tickers: " + String.join(", ", unknown) + ". Check the spelling and try again.";
+        return ResponseEntity.badRequest().body(Map.of("error", message, "unknownTickers", unknown));
+    }
+
     @PostMapping("/portfolio/rate")
     public ResponseEntity<?> ratePortfolio(@RequestBody Map<String, String> body) {
         try {
@@ -162,10 +176,22 @@ public class PortfolioController {
                 return ResponseEntity.badRequest().body(Map.of("error", "Portfolio text is required"));
             }
 
-            String rating = openAIService.ratePortfolio(portfolioText, accountType);
+            // a ticker that doesn't exist: say so instead of rating it (and before using an AI rating)
+            var check = tickers != null ? tickers.check(TickerDirectory.holdings(portfolioText)) : null;
+            if (check != null && !check.unknown().isEmpty()) return unknownTickers(check.unknown());
+
+            List<String> funds = check != null ? check.funds() : List.of();
+            String rating = openAIService.ratePortfolio(portfolioText, accountType, funds);
             // Parse into JsonNode so the response is always raw JSON, not a quoted string
             ObjectMapper mapper = new ObjectMapper();
             JsonNode ratingNode = mapper.readTree(rating);
+            // mutual funds aren't in the directory: the AI says which aren't real (only those it was asked about count)
+            List<String> fakeFunds = new java.util.ArrayList<>();
+            for (JsonNode t : ratingNode.path("unknownTickers")) {
+                String ticker = t.asText().trim().toUpperCase();
+                if (funds.contains(ticker)) fakeFunds.add(ticker);
+            }
+            if (!fakeFunds.isEmpty()) return unknownTickers(fakeFunds);
             return ResponseEntity.ok(ratingNode);
         } catch (Exception e) {
             log.error("ratePortfolio failed", e);

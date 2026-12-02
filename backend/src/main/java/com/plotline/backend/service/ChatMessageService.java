@@ -62,15 +62,19 @@ public class ChatMessageService {
         message.setReactedBy(null);
         message.setReplies(new java.util.HashMap<>());
         message.setComments(null);
-        insert(author, message);
+        insert(author, message, Instant.now());   // the exact time (the timestamp shown is to the second)
         return message;
     }
 
     /** a post as it is (also copies old S3 posts in); false if one with this id is already there */
     public boolean insert(String author, ChatMessage message) throws JsonProcessingException {
+        return insert(author, message, postedAt(message));
+    }
+
+    private boolean insert(String author, ChatMessage message, Instant postedAt) throws JsonProcessingException {
         try {
             jdbc.update("insert into chat_posts (id, author, posted_at, message) values (?, ?, ?, ?::jsonb)",
-                message.getId(), normalize(author), Timestamp.from(postedAt(message)), objectMapper.writeValueAsString(message));
+                message.getId(), normalize(author), Timestamp.from(postedAt), objectMapper.writeValueAsString(message));
             return true;
         } catch (DuplicateKeyException e) {
             return false;
@@ -104,7 +108,7 @@ public class ChatMessageService {
             .map(u -> normalize(u)).distinct().toArray(String[]::new);
         List<ChatMessage> messages = jdbc.query(con -> {
             var statement = con.prepareStatement(
-                "select message from chat_posts where author = any(?) order by posted_at desc, id limit ?");
+                "select message from chat_posts where author = any(?) order by posted_at desc, seq desc limit ?");
             statement.setArray(1, con.createArrayOf("text", authors));
             statement.setInt(2, FEED_SIZE);
             return statement;
