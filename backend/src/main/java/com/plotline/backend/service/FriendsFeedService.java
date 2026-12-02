@@ -9,6 +9,9 @@ import com.plotline.backend.dto.FriendList;
 import com.plotline.backend.dto.FriendPost;
 import com.plotline.backend.dto.LongTermGoal;
 import com.plotline.backend.dto.WeeklyGoalShare;
+import com.plotline.backend.social.CommentThread;
+import com.plotline.backend.social.PostComment;
+import com.plotline.backend.social.PostDeletedException;
 import com.plotline.backend.util.UsernameUtils;
 
 import static com.plotline.backend.util.UsernameUtils.normalize;
@@ -65,14 +68,19 @@ public class FriendsFeedService {
     UUID id = post.getId() != null ? post.getId() : UUID.randomUUID();
     String goal = post.getGoal() != null ? objectMapper.writeValueAsString(post.getGoal()) : null;
     String weeklyGoal = post.getWeeklyGoal() != null ? objectMapper.writeValueAsString(post.getWeeklyGoal()) : null;
-    String comments = objectMapper.writeValueAsString(post.getComments() != null ? post.getComments() : List.of());
+    List<PostComment> thread = post.getThread() != null && !post.getThread().isEmpty() ? post.getThread() : new ArrayList<>();
+    if (thread.isEmpty() && post.getComments() != null) {
+      for (String line : post.getComments()) thread.add(CommentThread.fromText(line, null));   // the old feed file
+    }
+    String comments = objectMapper.writeValueAsString(CommentThread.asText(thread));
+    String threadJson = objectMapper.writeValueAsString(thread);
     String[] likedBy = post.getLikedBy() != null ? post.getLikedBy().toArray(new String[0]) : new String[0];
     String[] audience = post.getAudience() == null || post.getAudience().isEmpty() ? null
         : post.getAudience().stream().map(UsernameUtils::normalize).distinct().toArray(String[]::new);
     jdbc.update(con -> {
       var statement = con.prepareStatement("""
-          insert into feed_posts (id, username, author, goal, weekly_goal, comment, liked_by, comments, audience)
-          values (?, ?, ?, ?::jsonb, ?::jsonb, ?, ?, ?::jsonb, ?)
+          insert into feed_posts (id, username, author, goal, weekly_goal, comment, liked_by, comments, audience, thread)
+          values (?, ?, ?, ?::jsonb, ?::jsonb, ?, ?, ?::jsonb, ?, ?::jsonb)
           """);
       statement.setObject(1, id);
       statement.setString(2, post.getUsername());
@@ -83,6 +91,7 @@ public class FriendsFeedService {
       statement.setArray(7, con.createArrayOf("text", likedBy));
       statement.setString(8, comments);
       statement.setArray(9, audience == null ? null : con.createArrayOf("text", audience));
+      statement.setString(10, threadJson);
       return statement;
     });
   }
@@ -96,7 +105,7 @@ public class FriendsFeedService {
 
       List<FriendPost> posts = jdbc.query(con -> {
         var statement = con.prepareStatement("""
-            select id, username, goal, weekly_goal, comment, liked_by, comments, audience from feed_posts
+            select id, username, goal, weekly_goal, comment, liked_by, audience, thread from feed_posts
             where author = ? or (author = any(?) and (audience is null or ? = any(audience)))
             order by seq
             """);
@@ -148,7 +157,8 @@ public class FriendsFeedService {
       post.setAudience(audience == null ? null : Arrays.asList((String[]) audience.getArray()));
       Array likedBy = row.getArray("liked_by");
       post.setLikedBy(new LinkedHashSet<>(Arrays.asList((String[]) likedBy.getArray())));
-      post.setComments(objectMapper.readValue(row.getString("comments"), new TypeReference<List<String>>() { }));
+      post.setThread(objectMapper.readValue(row.getString("thread"), new TypeReference<List<PostComment>>() { }));
+      post.setComments(CommentThread.asText(post.getThread()));
       return post;
     } catch (Exception e) {
       throw new IllegalStateException("Couldn't read feed post", e);
@@ -166,33 +176,119 @@ public class FriendsFeedService {
     }
   }
 
+  /** likes or unlikes; a deleted post: PostDeletedException; one not shared with them: refused */
   public boolean toggleLike(String username, UUID postId) {
+    List<FriendPost> found = jdbc.query("select username, audience from feed_posts where id = ?", (row, i) -> {
+      FriendPost p = new FriendPost();
+      p.setUsername(row.getString(1));
+      Array audience = row.getArray(2);
+      p.setAudience(audience == null ? null : Arrays.asList((String[]) audience.getArray()));
+      return p;
+    }, postId);
+    if (found.isEmpty()) throw new PostDeletedException();
+    requireCanSee(username, found.get(0));
+    int changed;
     try {
-      jdbc.update("""
+      changed = jdbc.update("""
           update feed_posts set liked_by = case
               when ? = any(liked_by) then array_remove(liked_by, ?)
               else array_append(liked_by, ?) end
           where id = ?
           """, username, username, username, postId);
-      return true;
     } catch (Exception e) {
       log.error("toggleLike failed", e);
       return false;
     }
+    if (changed == 0) throw new PostDeletedException();
+    return true;
   }
 
+  /** older app versions: a top-level comment */
   public boolean addComment(String username, UUID postId, String comment) {
+    comment(username, postId, comment, null);
+    return true;
+  }
+
+  /** a post and the comment just added or reacted to */
+  public record Commented(FriendPost post, PostComment comment) { }
+
+  public Commented comment(String me, UUID postId, String text, String answering) {
+    return editThread(me, postId, post -> new Commented(post, CommentThread.add(post.getThread(), me, text, answering)));
+  }
+
+  /** mine, or any on my own post (with the replies under it) */
+  public FriendPost deleteComment(String me, UUID postId, String commentId) {
+    return editThread(me, postId, post -> {
+      CommentThread.delete(post.getThread(), commentId, me, post.getUsername());
+      return post;
+    });
+  }
+
+  public Commented reactToComment(String me, UUID postId, String commentId, String emoji, boolean add) {
+    return editThread(me, postId, post -> new Commented(post, CommentThread.react(post.getThread(), commentId, me, emoji, add)));
+  }
+
+  /**
+   * One change to a post's comments: the row is locked while it's read, changed and saved, so
+   * two people commenting at once both keep theirs. Only people who can see the post can.
+   */
+  private <T> T editThread(String me, UUID postId, java.util.function.Function<FriendPost, T> edit) {
+    return jdbc.execute((org.springframework.jdbc.core.ConnectionCallback<T>) con -> {
+      boolean auto = con.getAutoCommit();
+      con.setAutoCommit(false);
+      try {
+        FriendPost post;
+        try (var select = con.prepareStatement("""
+            select id, username, goal, weekly_goal, comment, liked_by, audience, thread
+            from feed_posts where id = ? for update""")) {
+          select.setObject(1, postId);
+          try (var rows = select.executeQuery()) {
+            if (!rows.next()) throw new PostDeletedException();
+            post = postMapper.mapRow(rows, 0);
+          }
+        }
+        requireCanSee(me, post);
+        T result = edit.apply(post);
+        try (var update = con.prepareStatement("update feed_posts set thread = ?::jsonb, comments = ?::jsonb where id = ?")) {
+          update.setString(1, objectMapper.writeValueAsString(post.getThread()));
+          update.setString(2, objectMapper.writeValueAsString(CommentThread.asText(post.getThread())));
+          update.setObject(3, postId);
+          update.executeUpdate();
+        }
+        con.commit();
+        post.setComments(CommentThread.asText(post.getThread()));
+        if (!normalize(post.getUsername()).equals(normalize(me))) post.setAudience(null);
+        return result;
+      } catch (RuntimeException | java.sql.SQLException e) {
+        con.rollback();
+        throw e;
+      } catch (Exception e) {
+        con.rollback();
+        throw new IllegalStateException(e);
+      } finally {
+        con.setAutoCommit(auto);
+      }
+    });
+  }
+
+  /** the author, and friends it was shared with */
+  private void requireCanSee(String me, FriendPost post) {
+    String user = normalize(me);
+    String author = normalize(post.getUsername());
+    if (author.equals(user)) return;
+    boolean friend;
     try {
-      jdbc.update("update feed_posts set comments = comments || jsonb_build_array(?::text) where id = ?",
-          username + ": " + comment, postId);
-      return true;
+      friend = friendsOf(me).stream().anyMatch(f -> normalize(f).equals(author));
     } catch (Exception e) {
-      log.error("addComment failed", e);
-      return false;
+      throw new IllegalStateException("Couldn't load friends", e);
+    }
+    boolean sharedWithMe = post.getAudience() == null || post.getAudience().stream().anyMatch(a -> normalize(a).equals(user));
+    if (!friend || !sharedWithMe) {
+      throw new CommentThread.Refused(org.springframework.http.HttpStatus.FORBIDDEN, "That post isn't shared with you.");
     }
   }
 
-  // account deletion: drop the user's posts, likes and comments from the feed
+  // account deletion: drop the user's posts, likes, comments (with replies under them) and reactions
   public void removeUser(String username) {
     String user = normalize(username);
     jdbc.update("delete from feed_posts where author = ?", user);
@@ -200,11 +296,40 @@ public class FriendsFeedService {
         update feed_posts set liked_by = array(select liker from unnest(liked_by) liker where lower(liker) <> ?)
         where exists (select 1 from unnest(liked_by) liker where lower(liker) = ?)
         """, user, user);
-    jdbc.update("""
-        update feed_posts set comments = coalesce(
-            (select jsonb_agg(c) from jsonb_array_elements(comments) c where not starts_with(lower(c #>> '{}'), ?)),
-            '[]'::jsonb)
-        where exists (select 1 from jsonb_array_elements(comments) c where starts_with(lower(c #>> '{}'), ?))
-        """, user + ": ", user + ": ");
+    // posts whose thread names them (as a writer or in a reaction)
+    List<UUID> ids = jdbc.queryForList(
+        "select id from feed_posts where lower(thread::text) like ?", UUID.class, "%\"" + user.replace("%", "") + "\"%");
+    for (UUID id : ids) {
+      jdbc.execute((org.springframework.jdbc.core.ConnectionCallback<Void>) con -> {
+        boolean auto = con.getAutoCommit();
+        con.setAutoCommit(false);
+        try {
+          String json;
+          try (var select = con.prepareStatement("select thread from feed_posts where id = ? for update")) {
+            select.setObject(1, id);
+            try (var rows = select.executeQuery()) {
+              if (!rows.next()) { con.commit(); return null; }
+              json = rows.getString(1);
+            }
+          }
+          List<PostComment> thread = objectMapper.readValue(json, new TypeReference<List<PostComment>>() { });
+          if (CommentThread.removeUser(thread, user)) {
+            try (var update = con.prepareStatement("update feed_posts set thread = ?::jsonb, comments = ?::jsonb where id = ?")) {
+              update.setString(1, objectMapper.writeValueAsString(thread));
+              update.setString(2, objectMapper.writeValueAsString(CommentThread.asText(thread)));
+              update.setObject(3, id);
+              update.executeUpdate();
+            }
+          }
+          con.commit();
+          return null;
+        } catch (Exception e) {
+          con.rollback();
+          throw new IllegalStateException(e);
+        } finally {
+          con.setAutoCommit(auto);
+        }
+      });
+    }
   }
 }

@@ -113,7 +113,9 @@ class QuizAndRetuneFeatureTest extends FeatureTestBase {
         // the budget was made today: last month was before it, so nothing yet; the first check is after next month
         JsonNode early = ok(getAs(me, "/api/budget/{u}/retune", me.name()));
         assertThat(early.get("ready").asBoolean()).isFalse();
-        assertThat(early.get("firstCheck").asText()).isEqualTo(YearMonth.now().plusMonths(2).atDay(1).toString());
+        // (a budget made on the 1st has this whole month; otherwise next month is its first whole one)
+        int firstWhole = java.time.LocalDate.now().getDayOfMonth() == 1 ? 1 : 2;
+        assertThat(early.get("firstCheck").asText()).isEqualTo(YearMonth.now().plusMonths(firstWhole).atDay(1).toString());
 
         // with the budget made before last month began, last month counts
         s3.putObject(b -> b.bucket("plotline-database-bucket").key("users/" + me.name().toLowerCase() + "/budget-changed.json"),

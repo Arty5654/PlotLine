@@ -209,7 +209,7 @@ public class WeeklyGoalsController {
   @GetMapping("/friends-feed/{username}")
   public ResponseEntity<List<FriendPost>> getFriendsFeed(@PathVariable String username) {
     List<FriendPost> feed = friendsFeedService.getFriendsFeed(username);
-    return ResponseEntity.ok(feed);
+    return ResponseEntity.ok(names != null ? names.showPosts(feed) : feed);
   }
 
   @DeleteMapping("/friends-feed/{username}/post/{postId}")
@@ -232,14 +232,74 @@ public class WeeklyGoalsController {
     return success ? ResponseEntity.ok("Toggled like.") : ResponseEntity.status(500).body("Error.");
   }
 
+  // older app versions: a top-level comment
   @PostMapping("/friends-feed/{username}/post/{postId}/comment")
   public ResponseEntity<String> addCommentToPost(
       @PathVariable String username,
       @PathVariable UUID postId,
       @RequestBody Map<String, String> body) {
-    String comment = body.get("comment");
-    boolean success = friendsFeedService.addComment(username, postId, comment);
-    return success ? ResponseEntity.ok("Comment added.") : ResponseEntity.status(500).body("Error.");
+    FriendsFeedService.Commented done = friendsFeedService.comment(username, postId, body.get("comment"), null);
+    notifyComment(done, username);
+    return ResponseEntity.ok("Comment added.");
+  }
+
+  // a comment, or a reply to one ("replyTo": the comment answered); returns the post
+  @PostMapping("/friends-feed/{username}/post/{postId}/comments")
+  public FriendPost commentOnPost(@PathVariable String username, @PathVariable UUID postId,
+                                  @RequestBody Map<String, String> body) {
+    FriendsFeedService.Commented done = friendsFeedService.comment(username, postId, body.get("text"), body.get("replyTo"));
+    notifyComment(done, username);
+    return shown(done.post());
+  }
+
+  // mine, or any on my own post (with its replies)
+  @DeleteMapping("/friends-feed/{username}/post/{postId}/comments/{commentId}")
+  public FriendPost deleteComment(@PathVariable String username, @PathVariable UUID postId, @PathVariable String commentId) {
+    return shown(friendsFeedService.deleteComment(username, postId, commentId));
+  }
+
+  @PostMapping("/friends-feed/{username}/post/{postId}/comments/{commentId}/reactions")
+  public FriendPost reactToComment(@PathVariable String username, @PathVariable UUID postId,
+                                   @PathVariable String commentId, @RequestBody Map<String, String> body) {
+    String emoji = body.get("emoji");
+    FriendsFeedService.Commented done = friendsFeedService.reactToComment(username, postId, commentId, emoji, true);
+    String writer = done.comment().getCreator();
+    if (!writer.equalsIgnoreCase(username)) sendFeedPush(writer, "New reaction", nameOf(username) + " reacted " + emoji + " to your comment.");
+    return shown(done.post());
+  }
+
+  @DeleteMapping("/friends-feed/{username}/post/{postId}/comments/{commentId}/reactions")
+  public FriendPost unreactToComment(@PathVariable String username, @PathVariable UUID postId,
+                                     @PathVariable String commentId, @RequestParam String emoji) {
+    return shown(friendsFeedService.reactToComment(username, postId, commentId, emoji, false).post());
+  }
+
+  /** the person answered hears about a reply; the post's author about any comment (once each, never yourself) */
+  private void notifyComment(FriendsFeedService.Commented done, String me) {
+    String author = done.post().getUsername();
+    String answered = done.comment().getReplyTo();
+    String preview = com.plotline.backend.social.CommentThread.preview(done.comment().getText());
+    if (answered != null && !answered.equalsIgnoreCase(me)) {
+      sendFeedPush(answered, "New reply", nameOf(me) + " replied to you: " + preview);
+    }
+    if (!author.equalsIgnoreCase(me) && (answered == null || !answered.equalsIgnoreCase(author))) {
+      sendFeedPush(author, "New comment", nameOf(me) + " commented on your goal: " + preview);
+    }
+  }
+
+  // names as people typed them ("ArtyNeon"), for what the app shows
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  private com.plotline.backend.social.DisplayNames names;
+
+  private FriendPost shown(FriendPost post) { return names != null ? names.show(post) : post; }
+  private String nameOf(String username) { return names != null ? names.of(username) : username; }
+
+  // phone notifications (optional: tests that build this controller by hand have none); opens the Feed tab
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  private com.plotline.backend.push.PushService push;
+
+  private void sendFeedPush(String username, String title, String body) {
+    if (push != null) push.send(username, new com.plotline.backend.push.PushService.Message(title, body, "friends", "feed"));
   }
 
   /* Financial Goal */

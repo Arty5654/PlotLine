@@ -7,6 +7,8 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
+import com.plotline.backend.social.PostComment;
+
 public class FriendPost {
   private UUID id;
   private String username;
@@ -15,7 +17,8 @@ public class FriendPost {
   private List<String> audience;      // null = all friends; otherwise only these friends (shown to the author only)
   private String comment;
   private Set<String> likedBy = new HashSet<>(); // usernames of those who liked
-  private List<String> comments = new ArrayList<>();
+  private List<String> comments = new ArrayList<>();          // "name: text", for app versions from before threads
+  private List<PostComment> thread = new ArrayList<>();       // comments, replies and their reactions
 
   // Getters and Setters
 
@@ -81,6 +84,14 @@ public class FriendPost {
 
   public void setComments(List<String> comments) {
     this.comments = comments;
+  }
+
+  public List<PostComment> getThread() {
+    return thread;
+  }
+
+  public void setThread(List<PostComment> thread) {
+    this.thread = thread != null ? new ArrayList<>(thread) : new ArrayList<>();
   }
 
 }

@@ -13,6 +13,8 @@ import java.util.Map;
 import java.util.Set;
 
 import org.springframework.jdbc.core.JdbcTemplate;
+import com.plotline.backend.service.ChatMessageService;
+import com.plotline.backend.dto.ChatMessage;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -44,6 +46,7 @@ import static com.plotline.backend.util.UsernameUtils.normalize;
  *   creation time. Emails come from each account; if two share one, email-index.json decides.
  * - feed: friends-feed/posts.json
  * - memberships: users/{name}/subscription.json and app-store/subscriptions/{id}.json
+ * - chat: every chat-messages/{author}/{id}.json
  */
 @Component
 public class S3DataImport {
@@ -57,16 +60,18 @@ public class S3DataImport {
     private final TransactionTemplate transaction;
     private final FriendsFeedService feed;
     private final MembershipService memberships;
+    private final ChatMessageService chat;
     private final ObjectMapper mapper = new ObjectMapper()
             .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
 
     public S3DataImport(S3Client s3, JdbcTemplate jdbc, TransactionTemplate transaction,
-                        FriendsFeedService feed, MembershipService memberships) {
+                        FriendsFeedService feed, MembershipService memberships, ChatMessageService chat) {
         this.s3 = s3;
         this.jdbc = jdbc;
         this.transaction = transaction;
         this.feed = feed;
         this.memberships = memberships;
+        this.chat = chat;
     }
 
     @FunctionalInterface
@@ -79,6 +84,7 @@ public class S3DataImport {
         once("accounts", this::importAccounts);
         once("feed", this::importFeed);
         once("memberships", this::importMemberships);
+        once("chat", this::importChat);
     }
 
     // all or nothing, and only once even if two servers start together
@@ -161,6 +167,21 @@ public class S3DataImport {
             if (post.getId() != null && !seen.add(post.getId())) continue; // the old file could hold a post twice
             feed.insert(post);
         }
+    }
+
+    // ── Chat ───────────────────────────────────────────────────────────────────
+
+    private void importChat() throws Exception {
+        int copied = 0;
+        for (String key : keys("chat-messages/")) {
+            String[] parts = key.split("/");
+            if (parts.length != 3 || !parts[2].endsWith(".json")) continue;
+            ChatMessage message = read(key, new TypeReference<ChatMessage>() { });
+            if (message == null) continue;
+            if (message.getId() == null) message.setId(parts[2].replace(".json", ""));
+            if (chat.insert(parts[1], message)) copied++;
+        }
+        log.info("Chat: {} posts copied", copied);
     }
 
     // ── Memberships ────────────────────────────────────────────────────────────

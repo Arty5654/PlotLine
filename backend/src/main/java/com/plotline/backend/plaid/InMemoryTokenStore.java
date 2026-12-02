@@ -19,6 +19,15 @@ public class InMemoryTokenStore implements TokenStore {
   }
 
   @Override
+  public synchronized void removeItem(String username, String itemId) {
+    var tokens = byUser.get(username);
+    if (tokens != null) tokens.remove(itemId);
+    itemToUser.remove(itemId);
+    var selected = selectedByUser.get(username);
+    if (selected != null) selected.remove(itemId);
+  }
+
+  @Override
   public synchronized String getAccessToken(String username) {
     var map = byUser.get(username);
     if (map == null || map.isEmpty()) return null;

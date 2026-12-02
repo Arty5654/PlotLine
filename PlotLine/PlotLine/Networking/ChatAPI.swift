@@ -64,62 +64,35 @@ class ChatAPI {
     }
 
 
-    func addReaction(owner: String, messageId: String, emoji: String) async throws {
-        let url = baseURL
-            .appendingPathComponent(owner)
-            .appendingPathComponent(messageId)
-            .appendingPathComponent("reactions")
-        var req = URLRequest(url: url)
-        BackendConfig.addApiKey(to: &req)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try encoder.encode(["emoji": emoji])
-        _ = try await URLSession.shared.data(for: req)
-    }
-    
-    func removeReaction(owner: String, messageId: String, emoji: String) async throws {
-        // Build URL: \(BackendConfig.baseURLString)/chat/{owner}/{messageId}/reactions?emoji={emoji}
-        let url = baseURL
-            .appendingPathComponent(owner)
-            .appendingPathComponent(messageId)
-            .appendingPathComponent("reactions")
-        var components = URLComponents(url: url, resolvingAgainstBaseURL: false)!
-        components.queryItems = [
-            URLQueryItem(name: "emoji", value: emoji)
-        ]
-
-        var req = URLRequest(url: components.url!)
-        BackendConfig.addApiKey(to: &req)
-        req.httpMethod = "DELETE"
-
-        let (_, response) = try await URLSession.shared.data(for: req)
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
-            throw URLError(.badServerResponse)
-        }
+    private func path(_ owner: String, _ messageId: String, _ rest: String) -> String {
+        "/chat/\(SocialAPI.segment(owner))/\(SocialAPI.segment(messageId))/\(rest)"
     }
 
-
-    func addReply(owner: String, messageId: String, text: String) async throws {
-        // grab the replier’s username from UserDefaults
-        let replier = UserDefaults
-            .standard
-            .string(forKey: "loggedInUsername") ?? "Guest"
-
-        let url = baseURL
-            .appendingPathComponent(owner)
-            .appendingPathComponent(messageId)
-            .appendingPathComponent("replies")
-
-        var req = URLRequest(url: url)
-        BackendConfig.addApiKey(to: &req)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-
-        // now send both userId and text
-        let body = ["userId": replier, "text": text]
-        req.httpBody = try encoder.encode(body)
-
-        _ = try await URLSession.shared.data(for: req)
+    /// deletes my own post (with its reactions and comments)
+    func deletePost(owner: String, messageId: String) async throws {
+        try await SocialAPI.raw("DELETE", "/chat/\(SocialAPI.segment(owner))/\(SocialAPI.segment(messageId))")
     }
 
+    /// adds my reaction (once per emoji) or takes it back; returns the message as it is now
+    func react(owner: String, messageId: String, emoji: String, add: Bool) async throws -> ChatMessage {
+        add ? try await SocialAPI.send("POST", path(owner, messageId, "reactions"), body: ["emoji": emoji], decoder: decoder)
+            : try await SocialAPI.send("DELETE", path(owner, messageId, "reactions"), query: [URLQueryItem(name: "emoji", value: emoji)], decoder: decoder)
+    }
+
+    /// a comment, or a reply to `replyTo` (a comment's id)
+    func comment(owner: String, messageId: String, text: String, replyTo: String?) async throws -> ChatMessage {
+        var body = ["text": text]
+        if let replyTo { body["replyTo"] = replyTo }
+        return try await SocialAPI.send("POST", path(owner, messageId, "comments"), body: body, decoder: decoder)
+    }
+
+    func deleteComment(owner: String, messageId: String, commentId: String) async throws -> ChatMessage {
+        try await SocialAPI.send("DELETE", path(owner, messageId, "comments/\(SocialAPI.segment(commentId))"), decoder: decoder)
+    }
+
+    func reactToComment(owner: String, messageId: String, commentId: String, emoji: String, add: Bool) async throws -> ChatMessage {
+        let p = path(owner, messageId, "comments/\(SocialAPI.segment(commentId))/reactions")
+        return add ? try await SocialAPI.send("POST", p, body: ["emoji": emoji], decoder: decoder)
+                   : try await SocialAPI.send("DELETE", p, query: [URLQueryItem(name: "emoji", value: emoji)], decoder: decoder)
+    }
 }

@@ -13,6 +13,8 @@ struct AuthResponse: Codable {
     let displayUsername: String?
     // true when the user still has to accept the current Terms of Service
     let needsTerms: Bool?
+    // the account's phone (10 digits) while it still has to be verified
+    var phone: String? = nil
 }
 
 struct SmsResponse: Codable {

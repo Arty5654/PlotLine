@@ -240,17 +240,15 @@ struct AuthAPI {
 
         let (data, response) = try await URLSession.shared.data(for: request)
         if let limited = rateLimited(data, response) { throw limited }
-        
+
+        // a refused request carries the reason ({message, success: false}), shown as it is
+        if let textResponse = try? JSONDecoder().decode(SmsResponse.self, from: data), !textResponse.success {
+            throw AuthError.custom(textResponse.message)
+        }
         guard let httpResponse = response as? HTTPURLResponse, (200...299).contains(httpResponse.statusCode) else {
             throw AuthError.serverError
         }
-        
-        let textResponse = try JSONDecoder().decode(SmsResponse.self, from: data)
-        if !textResponse.success {
-            throw AuthError.custom(textResponse.message)
-        }
-        
-        return textResponse
+        return try JSONDecoder().decode(SmsResponse.self, from: data)
     }
 
     
@@ -271,17 +269,15 @@ struct AuthAPI {
 
         let (data, response) = try await URLSession.shared.data(for: request)
         if let limited = rateLimited(data, response) { throw limited }
-        
+
+        // a refused request carries the reason ({message, success: false}), shown as it is
+        if let textResponse = try? JSONDecoder().decode(SmsResponse.self, from: data), !textResponse.success {
+            throw AuthError.custom(textResponse.message)
+        }
         guard let httpResponse = response as? HTTPURLResponse, (200...299).contains(httpResponse.statusCode) else {
             throw AuthError.serverError
         }
-        
-        let textResponse = try JSONDecoder().decode(SmsResponse.self, from: data)
-        if !textResponse.success {
-            throw AuthError.custom(textResponse.message)
-        }
-        
-        return textResponse
+        return try JSONDecoder().decode(SmsResponse.self, from: data)
     }
     
     static func changePassword(username: String, oldPassword: String, newPassword: String) async throws -> Bool {

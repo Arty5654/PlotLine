@@ -123,7 +123,14 @@ final class BankLinker: ObservableObject {
         ])
         do {
             let (data, response) = try await URLSession.shared.data(for: request)
-            if !AppBanner.reportIfFailed("finish connecting your bank", data, response, nil) { onLinked() }
+            if !AppBanner.reportIfFailed("finish connecting your bank", data, response, nil) {
+                // the same cards linked again: the server kept the earlier link instead of adding a copy
+                if let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   body["duplicate"] as? Bool == true {
+                    AppBanner.shared.show(body["message"] as? String ?? "These accounts are already linked.")
+                }
+                onLinked()
+            }
         } catch {
             AppBanner.report("finish connecting your bank", error)
         }

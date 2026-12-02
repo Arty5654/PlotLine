@@ -74,6 +74,7 @@ final class AppBanner: ObservableObject {
     /// What the banner says. Offline gets its own hint; the daily AI limit keeps the server's wording.
     nonisolated static func text(for action: String, _ error: Error?) -> String {
         if let limit = error as? AILimitError { return limit.message }
+        if let social = error as? SocialError { return social.message }   // "This post has been deleted."...
         if let urlError = error as? URLError, offlineCodes.contains(urlError.code) {
             return "Couldn't \(action). \(offlineHint)"
         }

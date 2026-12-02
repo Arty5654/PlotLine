@@ -29,6 +29,8 @@ public class PlaidSyncController {
   private final PlaidApi plaid;
   private final TokenStore tokenStore;
   private final PlaidCursorStore cursorStore;
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  private com.plotline.backend.plaid.DuplicateLinks duplicates;
   private final Categorizer categorizer;
   private final CostsWriter costsWriter;
   private final com.plotline.backend.service.FixedCosts fixedCosts;
@@ -61,6 +63,7 @@ public ResponseEntity<?> sync(@RequestBody Map<String, Object> body) {
     // Clear cached categories so we get fresh user categories
     categorizer.clearCategoryCache(username);
 
+    if (duplicates != null) duplicates.cleanUp(username);   // never import the same cards twice
     Map<String, String> tokens = tokenStore.listAccessTokens(username);
     if (tokens.isEmpty()) {
       log.debug("No linked items for user: {}", username);

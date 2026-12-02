@@ -24,6 +24,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import com.plotline.backend.dto.ChatMessage;
 
 /**
  * Audit #7: the user list, email index and feed used to be single S3 files rewritten on every
@@ -90,6 +92,10 @@ class SharedDataTest {
         post.setUsername("author");
         post.setComment("Ran a 5k");
         assertThat(feed.addPostToFeed(post)).isTrue();
+        // comments come from the author's friends
+        for (int i = 0; i < 20; i++) {
+            s3.putRaw("users/fan" + i + "/friends.json", "{\"friends\": [\"author\"]}".getBytes());
+        }
 
         atOnce(20, i -> () -> feed.toggleLike("fan" + i, post.getId()) && feed.addComment("fan" + i, post.getId(), "nice"));
 
@@ -125,7 +131,14 @@ class SharedDataTest {
         s3.putRaw("friends-feed/posts.json", ("[{\"id\":\"" + postId + "\",\"username\":\"Bob\",\"comment\":\"hi\","
                 + "\"likedBy\":[\"amy\"],\"comments\":[\"amy: yay\"]}]").getBytes());
 
-        S3DataImport importer = new S3DataImport(s3, jdbc, new TransactionTemplate(new DataSourceTransactionManager(database)), feed, memberships);
+        // two chat posts, one with an old-style reply and reaction count
+        s3.putRaw("chat-messages/bob/m1.json", ("{\"id\":\"m1\",\"creator\":\"bob\",\"timestamp\":\"2026-11-30T10:00:00Z\","
+                + "\"content\":\"Ran 5k\",\"reactions\":{\"🔥\":2},\"replies\":{\"amy\":[\"nice\"]}}").getBytes());
+        s3.putRaw("chat-messages/amy/m2.json", ("{\"id\":\"m2\",\"creator\":\"amy\",\"timestamp\":\"2026-12-01T10:00:00Z\","
+                + "\"content\":\"Saved $50\",\"reactions\":{},\"replies\":{}}").getBytes());
+
+        ChatMessageService chat = new ChatMessageService(jdbc);
+        S3DataImport importer = new S3DataImport(s3, jdbc, new TransactionTemplate(new DataSourceTransactionManager(database)), feed, memberships, chat);
         importer.importAll();
         importer.importAll(); // later startups do nothing
 
@@ -145,5 +158,43 @@ class SharedDataTest {
         assertThat(jdbc.queryForObject("select username from app_store_subscriptions where original_transaction_id = '777'", String.class))
                 .isEqualTo("amy");
         assertThat(jdbc.queryForObject("select count(*) from feed_posts", Integer.class)).isEqualTo(1);
+
+        // chat: newest first; the old reply became a comment, the old count kept
+        assertThat(jdbc.queryForObject("select count(*) from chat_posts", Integer.class)).isEqualTo(2);
+        List<ChatMessage> feedForAmy = chat.getMessagesFor("amy", List.of("Bob"));
+        assertThat(feedForAmy).extracting(ChatMessage::getContent).containsExactly("Saved $50", "Ran 5k");
+        assertThat(feedForAmy.get(1).getComments()).extracting(c -> c.getText()).containsExactly("nice");
+        assertThat(feedForAmy.get(1).getReactions()).containsEntry("🔥", 2);
+    }
+
+    @Test
+    @DisplayName("Chat on several server machines: 20 friends reacting and commenting on one post at once all keep theirs")
+    void simultaneousChat() throws Exception {
+        ChatMessageService machineA = new ChatMessageService(jdbc), machineB = new ChatMessageService(jdbc);
+        ChatMessage post = machineA.postMessage("author", new ChatMessage(null, "author", null, "Hit my goal"));
+
+        atOnce(20, i -> () -> {
+            ChatMessageService machine = i % 2 == 0 ? machineA : machineB;
+            machine.react("author", post.getId(), "fan" + i, "🔥", true);
+            machine.comment("author", post.getId(), "fan" + i, "congrats " + i, null);
+            return true;
+        });
+
+        ChatMessage saved = machineB.get("author", post.getId());
+        assertThat(saved.getReactedBy().get("🔥")).hasSize(20);
+        assertThat(saved.getReactions()).containsEntry("🔥", 20);
+        assertThat(saved.getComments()).hasSize(20);
+
+        // the feed is newest first and only from me and my friends; automatic posts once, and taken back
+        machineA.postMessage("stranger", new ChatMessage(null, "stranger", null, "not a friend"));
+        machineA.postOnce("author", "Has completed: Run");
+        machineA.postOnce("author", "Has completed: Run");
+        assertThat(machineA.getMessagesFor("fan1", List.of("author"))).extracting(ChatMessage::getContent)
+                .containsExactly("Has completed: Run", "Hit my goal");
+        machineA.retract("author", "Has completed: Run");
+        assertThat(machineA.getMessagesFor("fan1", List.of("author"))).hasSize(1);
+
+        assertThatThrownBy(() -> machineA.react("author", "gone", "fan1", "🔥", true))
+                .isInstanceOf(com.plotline.backend.social.PostDeletedException.class);
     }
 }

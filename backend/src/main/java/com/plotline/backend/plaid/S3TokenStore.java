@@ -59,6 +59,25 @@ public class S3TokenStore implements TokenStore {
     }
 
     @Override
+    public synchronized void removeItem(String username, String itemId) {
+        // load what's saved first, so writing back keeps everything else
+        listAccessTokens(username);
+        getSelectedAccounts(username, itemId);
+        usernameForItem(itemId);
+
+        Map<String, String> tokens = tokenCache.get(username);
+        if (tokens != null) tokens.remove(itemId);
+        itemToUserCache.remove(itemId);
+        Map<String, List<String>> selected = selectedAccountsCache.get(username);
+        if (selected != null) selected.remove(itemId);
+
+        persistTokens(username);
+        persistItemToUser();
+        persistSelectedAccounts(username);
+        log.info("Removed linked item {} for {}", itemId, username);
+    }
+
+    @Override
     public synchronized String getAccessToken(String username) {
         Map<String, String> tokens = listAccessTokens(username);
         if (tokens.isEmpty()) return null;

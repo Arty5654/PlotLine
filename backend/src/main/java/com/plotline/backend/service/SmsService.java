@@ -66,33 +66,50 @@ public class SmsService {
     }
   }
 
-  public void sendVerificationCode(String toNumber) {
-
-    ensureTwilioConfigured();
-
-    Verification verification = Verification.creator(
-        verifyServiceSid,
-        toNumber,
-        "sms"
-      ).create();
-
-    log.debug("Verification send status: {}", verification.getStatus());
+  /**
+   * A US number as its 10 digits: "(555) 123-4567", "5551234567", "+1 555 123 4567" and
+   * "15551234567" all become "5551234567". Anything else is refused.
+   */
+  public static String tenDigits(String raw) {
+    String digits = raw == null ? "" : raw.replaceAll("\\D", "");
+    if (digits.length() == 11 && digits.startsWith("1")) digits = digits.substring(1);
+    if (digits.length() != 10) throw new IllegalArgumentException("Not a 10-digit US phone number");
+    return digits;
   }
 
-  public boolean verifyCode(String toNumber, String code, String username) {
+  /** for logs: only the last 4 digits */
+  public static String mask(String phone) {
+    String digits = phone == null ? "" : phone.replaceAll("\\D", "");
+    return digits.length() < 4 ? "(no number)" : "***-***-" + digits.substring(digits.length() - 4);
+  }
+
+  /** sends a code to a US number (any format tenDigits accepts); Twilio's errors are thrown as they are */
+  public void sendVerificationCode(String rawNumber) {
+    ensureTwilioConfigured();
+    String to = "+1" + tenDigits(rawNumber);
+    Verification verification = Verification.creator(verifyServiceSid, to, "sms").create();
+    log.info("Sent a verification code to {} (Twilio status: {})", mask(to), verification.getStatus());
+  }
+
+  public boolean verifyCode(String rawNumber, String code, String username) {
     ensureTwilioConfigured();
 
-    if (toNumber == null || code == null || username == null) {
+    if (rawNumber == null || code == null || username == null) {
       log.warn("Code check missing a field (phone set: {}, code set: {}, username: {})",
-          toNumber != null, code != null, username);
+          rawNumber != null, code != null, username);
+      return false;
     }
+    String toNumber = tenDigits(rawNumber);
 
-    // verify code with twilio
-    VerificationCheck verificationCheck = VerificationCheck.creator(
-      verifyServiceSid
-    ).setTo("+1" + toNumber)
-    .setCode(code)
-    .create();
+    // verify code with twilio (an expired or already used code: Twilio answers 404)
+    VerificationCheck verificationCheck;
+    try {
+      verificationCheck = VerificationCheck.creator(verifyServiceSid).setTo("+1" + toNumber).setCode(code).create();
+    } catch (com.twilio.exception.ApiException e) {
+      log.warn("Code check for {} ({}) refused by Twilio: code {} \"{}\" (HTTP {})",
+          username, mask(toNumber), e.getCode(), e.getMessage(), e.getStatusCode());
+      return false;
+    }
 
     // if approved update isVerified in user account
     if ("approved".equals(verificationCheck.getStatus())) {
@@ -109,8 +126,9 @@ public class SmsService {
         String userJson = new String(objectBytes.asByteArray(), StandardCharsets.UTF_8);
 
         S3UserRecord userRecord = objectMapper.readValue(userJson, S3UserRecord.class);
+        String before = userRecord.getPhone();
         userRecord.setIsVerified(true);
-        userRecord.setPhone(toNumber);
+        userRecord.setPhone(toNumber);   // the number they verified is the account's number
 
         String updatedUserJson = objectMapper.writeValueAsString(userRecord);
 
@@ -123,15 +141,23 @@ public class SmsService {
         s3Client.putObject(putObjectRequest, RequestBody.fromString(updatedUserJson));
 
 
+        boolean changed = before != null && !before.isBlank() && !toNumber.equals(safeDigits(before));
+        log.info("{} verified {}{}", username, mask(toNumber), changed ? " (changed from " + mask(before) + ")" : "");
+
       } catch (Exception e) {
-        log.warn("Error updating user record");
+        log.error("Verified {} but couldn't save it to {}'s account", mask(toNumber), username, e);
       }
 
+    } else {
+      log.info("Code check for {} ({}): {}", username, mask(toNumber), verificationCheck.getStatus());
     }
-
-    log.debug("Code check status: {}", verificationCheck.getStatus());
     return "approved".equals(verificationCheck.getStatus());
   }
 
 
+
+  /** digits of a stored number, or the number itself when it isn't a usable US number */
+  private static String safeDigits(String phone) {
+    try { return tenDigits(phone); } catch (IllegalArgumentException e) { return phone; }
+  }
 }

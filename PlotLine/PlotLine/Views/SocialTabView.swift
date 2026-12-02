@@ -1,10 +1,26 @@
 import SwiftUI
 
+/// which Friends tab a notification opens ("chat", "feed"; anything else: Friends)
+@MainActor
+final class SocialRouter: ObservableObject {
+    static let shared = SocialRouter()
+    @Published var request: SocialTabView.Tab?
+
+    func open(_ tab: String?) {
+        switch tab {
+        case "chat": request = .chat
+        case "feed": request = .third
+        default: request = .friends
+        }
+    }
+}
+
 struct SocialTabView: View {
     @EnvironmentObject var friendsVM: FriendsViewModel
     @EnvironmentObject var chatVM: ChatViewModel
+    @ObservedObject private var router = SocialRouter.shared
 
-    @State private var selection: Tab = .friends
+    @State private var selection: Tab = SocialRouter.shared.request ?? .friends
     enum Tab { case friends, chat, third }
 
     var body: some View {
@@ -40,6 +56,11 @@ struct SocialTabView: View {
             .tag(Tab.third)
         }
         .tint(PLColor.accent)
+        // a notification while Friends is open: switch to its tab
+        .onReceive(router.$request) { tab in
+            if let tab { selection = tab }
+        }
+        .onDisappear { router.request = nil }
     }
 }
 

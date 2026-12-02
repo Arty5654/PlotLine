@@ -30,7 +30,10 @@ class AuthViewModel: ObservableObject {
         didSet { UserDefaults.standard.set(needVerification == true, forKey: Self.pendingPhoneKey) }
     }
     
-    @Published var phoneNumber: String = ""
+    /// the number being verified: kept across app restarts until it's verified or they sign out
+    @Published var phoneNumber: String = UserDefaults.standard.string(forKey: AuthViewModel.phoneKey) ?? "" {
+        didSet { UserDefaults.standard.set(phoneNumber, forKey: Self.phoneKey) }
+    }
     @Published var isCodeSent: Bool = false
     
     @Published var trophies: [Trophy] = []
@@ -47,6 +50,14 @@ class AuthViewModel: ObservableObject {
         didSet { UserDefaults.standard.set(needsTermsAcceptance, forKey: Self.pendingTermsKey) }
     }
     private static let pendingPhoneKey = "pendingPhoneVerification"
+    private static let phoneKey = "pendingPhoneNumber"
+
+    /// still has to verify: the number the server has (the one they signed up with). A sign-in takes it
+    /// (it's that account's); a refresh only fills an empty field, keeping a number they just typed.
+    private func adoptPhone(from response: AuthResponse, replacing: Bool = true) {
+        guard let phone = response.phone, !phone.isEmpty, replacing || phoneNumber.isEmpty else { return }
+        phoneNumber = phone
+    }
     private static let pendingTermsKey = "pendingTermsAcceptance"
     @Published var termsInFlight: Bool = false
     @Published var termsErrorMessage: String?
@@ -180,6 +191,7 @@ class AuthViewModel: ObservableObject {
                 // trigger phone verification
                 if response.error == "Needs Verification" {
                     self.needVerification = true
+                    self.adoptPhone(from: response)
                 }
 
             } catch {
@@ -261,6 +273,7 @@ class AuthViewModel: ObservableObject {
                 cancelAccountSetup()
                 if response.error == "Needs Verification" {
                     self.needVerification = true
+                    self.adoptPhone(from: response)
                 }
                 self.needsTermsAcceptance = response.needsTerms ?? false
                 self.isLoggedIn = true
@@ -383,6 +396,7 @@ class AuthViewModel: ObservableObject {
                 // trigger phone verification
                 if response.error == "Needs Verification" {
                     self.needVerification = true
+                    self.adoptPhone(from: response)
                 }
                 self.needsTermsAcceptance = response.needsTerms ?? false
                 self.isLoggedIn = true
@@ -426,6 +440,7 @@ class AuthViewModel: ObservableObject {
                 let response = try await AuthAPI.refreshSession()
                 self.needsTermsAcceptance = response.needsTerms ?? false
                 self.needVerification = response.error == "Needs Verification" ? true : nil
+                if response.error == "Needs Verification" { self.adoptPhone(from: response, replacing: false) }
                 if let token = response.token {
                     KeychainManager.saveToken(token)
                     self.authToken = token
@@ -502,6 +517,7 @@ class AuthViewModel: ObservableObject {
                 // edge case where user still hasnt verified
                 if response.error == "Needs Verification" {
                     self.needVerification = true
+                    self.adoptPhone(from: response)
                     self.needsTermsAcceptance = response.needsTerms ?? false
                     self.isLoggedIn = true
                     self.loginErrorMessage = nil
@@ -529,6 +545,7 @@ class AuthViewModel: ObservableObject {
 
                 if response.error == "Needs Verification" {
                     self.needVerification = true
+                    self.adoptPhone(from: response)
                 }
                 
             } catch {
@@ -561,7 +578,8 @@ class AuthViewModel: ObservableObject {
                     self.isCodeSent = true
                 }
                 
-            } catch AuthError.custom(let message) where message.hasPrefix("Too many") {
+            } catch AuthError.custom(let message) {
+                // the server's reason ("That number can't receive text messages", "Too many codes...")
                 self.verificationErrorMessage = message
             } catch {
                 self.verificationErrorMessage = "Couldn't send the code. Check the number and try again."
@@ -600,7 +618,8 @@ class AuthViewModel: ObservableObject {
                     self.needVerification = false
                 }
                 
-            } catch AuthError.custom(let message) where message.hasPrefix("Too many") {
+            } catch AuthError.custom(let message) where message != "Incorrect Verification Code" {
+                // "Too many...", "Enter a 10-digit US phone number.", "Couldn't check the code right now..."
                 self.verificationErrorMessage = message
             } catch is AuthError {
                 self.verificationErrorMessage = "That code is incorrect or expired. Tap Resend to get a new one."

@@ -19,6 +19,10 @@ public class PlaidAccountsController {
   private final PlaidApi plaid;
   private final TokenStore tokenStore;
 
+  // the same cards linked twice (optional: web-layer tests have none)
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  private com.plotline.backend.plaid.DuplicateLinks duplicates;
+
   public PlaidAccountsController(PlaidApi plaid, TokenStore tokenStore) {
     this.plaid = plaid;
     this.tokenStore = tokenStore;
@@ -32,6 +36,7 @@ public class PlaidAccountsController {
 
   @GetMapping("/accounts")
   public List<AccountOut> list(@RequestParam String username) throws Exception {
+    if (duplicates != null) duplicates.cleanUp(username);   // cards linked twice before linking checked for it
     Map<String,String> items = tokenStore.listAccessTokens(username);
     if (items.isEmpty()) {
       log.debug("No items for {}", username);

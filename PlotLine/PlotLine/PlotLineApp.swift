@@ -67,11 +67,19 @@ struct PlotLineApp: App {
                     session.refreshSession()
                 }
                 .onOpenURL { url in
-                    if url.scheme == "plotline" {
+                    if url.scheme == "https", url.path == "/invite",
+                       let from = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "from" })?.value,
+                       !from.isEmpty {
+                        // an invite link opened the app directly (universal link): the sender's profile
+                        let link: [String: Any] = ["destination": "add-friend", "from": from]
+                        AppDelegate.pendingLink = link   // the app may still be starting (Home not shown yet)
+                        NotificationCenter.default.post(name: .plotlineDeepLink, object: nil, userInfo: link)
+                    } else if url.scheme == "plotline" {
                         var userInfo: [String: Any] = ["destination": url.host ?? ""]
                         if let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems {
                             for item in items { userInfo[item.name] = item.value ?? "" }
                         }
+                        AppDelegate.pendingLink = userInfo
                         NotificationCenter.default.post(name: .plotlineDeepLink, object: nil, userInfo: userInfo)
                     } else {
                         GIDSignIn.sharedInstance.handle(url)
@@ -107,4 +115,6 @@ struct PlotLineApp: App {
 
 extension NSNotification.Name {
     static let plotlineDeepLink = NSNotification.Name("PlotLineDeepLink")
+    /// a friends notification arrived while the app is open (request, accepted, comment...): friend screens reload
+    static let plotlineFriendsChanged = NSNotification.Name("PlotLineFriendsChanged")
 }

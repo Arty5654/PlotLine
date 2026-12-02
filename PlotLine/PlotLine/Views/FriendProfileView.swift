@@ -9,7 +9,15 @@ enum FriendStatus {
 
 struct FriendProfileView: View {
 
-    let username: String // friend uname
+    /// the account, lowercase, as the server stores it ("artyneon"): every request uses this
+    let username: String
+    /// the name as it was shown where they tapped it ("ArtyNeon", from chat or an invite link)
+    let shownName: String
+
+    init(username: String) {
+        self.username = username.lowercased()
+        self.shownName = username
+    }
 
     @State private var displayName: String = ""
     @State private var city: String = ""
@@ -27,6 +35,7 @@ struct FriendProfileView: View {
     @State private var inviteLevel: String = "view"
     @State private var inviteRequireApproval: Bool = false
     @State private var showRevokeAlert = false
+    @State private var confirmRemove = false
 
     // Derived calendar access status for this friend
     private var calendarInviteStatus: CalendarInviteStatus {
@@ -66,17 +75,31 @@ struct FriendProfileView: View {
                 }
                 .padding(.horizontal, PLSpacing.lg)
                 .padding(.vertical, PLSpacing.md)
-                .navigationBarTitle(username, displayMode: .inline)
-                .onAppear {
-                    Task {
-                        fetchFriendProfile()
-                        fetchFriendTrophies()
-                        await fetchFriendStatus()
-                        calendarVM.fetchAccessData()
-                    }
+                .navigationBarTitle(shownName, displayMode: .inline)
+                // loads for this person, and again if the page is reused for someone else
+                .task(id: username) {
+                    guard !username.isEmpty else { return }
+                    fetchFriendProfile()
+                    fetchFriendTrophies()
+                    await fetchFriendStatus()
+                    calendarVM.fetchAccessData()
                 }
             }
             .sheet(isPresented: $showInviteSheet) { inviteSheet }
+            // a request sent or received: becomes "Friends" when it's accepted, without leaving the page
+            .task {
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 5_000_000_000)
+                    if Task.isCancelled { break }
+                    if friendStatus != .friends { await fetchFriendStatus() }
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .plotlineFriendsChanged)) { _ in
+                Task {
+                    await fetchFriendStatus()
+                    await viewModel.refreshQuietly(for: currentUsername)   // the Friends page underneath too
+                }
+            }
             .alert("Revoke Calendar Access", isPresented: $showRevokeAlert) {
                 Button("Remove Their Events", role: .destructive) {
                     calendarVM.revokeCalendarAccess(from: username, keepEvents: false)
@@ -86,7 +109,7 @@ struct FriendProfileView: View {
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("This will remove \(username)'s access to your calendar. Do you want to keep the events they added, or remove them?")
+                Text("This will remove \(shownName)'s access to your calendar. Do you want to keep the events they added, or remove them?")
             }
 
             // Popup Trophy Detail
@@ -131,11 +154,11 @@ struct FriendProfileView: View {
             .overlay(Circle().stroke(PLColor.cardBorder))
 
             VStack(spacing: 4) {
-                Text(displayName.isEmpty ? username : displayName)
+                Text(displayName.isEmpty ? shownName : displayName)
                     .font(.title2.weight(.bold))
                     .multilineTextAlignment(.center)
                 if city.isEmpty || city == "Unknown" {
-                    Text("@\(username)")
+                    Text("@\(shownName)")
                         .font(.subheadline)
                         .foregroundColor(PLColor.textSecondary)
                 } else {
@@ -214,15 +237,23 @@ struct FriendProfileView: View {
                 .plCard()
 
                 Button(role: .destructive) {
-                    Task {
-                        await viewModel.removeFriend(user: currentUsername, friend: username)
-                        await fetchFriendStatus()
-                    }
+                    confirmRemove = true
                 } label: {
                     Text("Remove Friend")
                 }
                 .buttonStyle(OutlineButton(tint: PLColor.danger))
                 .padding(.top, 4)
+                .confirmationDialog("Remove \(shownName) as a friend?", isPresented: $confirmRemove, titleVisibility: .visible) {
+                    Button("Remove Friend", role: .destructive) {
+                        Task {
+                            await viewModel.removeFriend(user: currentUsername, friend: username)
+                            await viewModel.loadFriends(for: currentUsername)
+                            await fetchFriendStatus()
+                        }
+                    }
+                } message: {
+                    Text("You'll stop seeing each other's posts, and calendar sharing between you ends.")
+                }
             }
         }
     }
@@ -245,7 +276,7 @@ struct FriendProfileView: View {
         case .pendingIncoming:
             if let invite = calendarVM.accessData.pendingIncoming.first(where: { $0.fromUsername.lowercased() == username.lowercased() }) {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("\(username) invited you to their calendar")
+                    Text("\(shownName) invited you to their calendar")
                         .font(.subheadline)
                     HStack(spacing: 12) {
                         Button("Accept") {
@@ -347,16 +378,16 @@ struct FriendProfileView: View {
                 let profile = try await ProfileAPI.fetchProfile(username: username)
                 let profilePicStr = try await ProfileAPI.getProfilePic(username: username)
                 await MainActor.run {
-                    self.displayName = (profile.name?.isEmpty == true) ? username : (profile.name ?? username)
+                    self.displayName = (profile.name?.isEmpty == true) ? shownName : (profile.name ?? shownName)
                     self.city = (profile.city?.isEmpty == true) ? "Unknown" : (profile.city ?? "Unknown")
                     if let url = URL(string: profilePicStr ?? "") {
                         self.profileImageURL = url
                     }
                 }
             } catch {
-                self.displayName = username
+                self.displayName = shownName
                 self.city = "Unknown"
-                AppBanner.report("load \(username)'s profile", error, retry: { fetchFriendProfile() })
+                AppBanner.report("load \(shownName)'s profile", error, retry: { fetchFriendProfile() })
             }
         }
     }
@@ -405,11 +436,13 @@ struct FriendProfileView: View {
             let incoming = try await FriendsAPI.fetchFriendRequests(username: currentUsername).pendingRequests
             let outgoing = try await FriendsAPI.fetchFriendRequests(username: username).pendingRequests
 
-            if friends.contains(username) {
+            // names can differ in case ("Arty" in a reply, "arty" in the friends list)
+            func has(_ list: [String], _ name: String) -> Bool { list.contains { $0.lowercased() == name.lowercased() } }
+            if has(friends, username) {
                 friendStatus = .friends
-            } else if incoming.contains(username) {
+            } else if has(incoming, username) {
                 friendStatus = .incomingRequest
-            } else if outgoing.contains(currentUsername) {
+            } else if has(outgoing, currentUsername) {
                 friendStatus = .pendingRequest
             } else {
                 friendStatus = .notFriends
