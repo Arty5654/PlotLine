@@ -20,6 +20,9 @@ import java.util.Map;
 
     private final PlaidApi plaid;
     private final TokenStore tokenStore;
+    // the same cards linked twice (optional: web-layer tests have none)
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.plotline.backend.plaid.DuplicateLinks duplicates;
 
     public PlaidController(PlaidApi plaid, TokenStore tokenStore) {
       this.plaid = plaid;
@@ -82,7 +85,17 @@ import java.util.Map;
     var accessToken = exchangeRes.getAccessToken();
     var itemId      = exchangeRes.getItemId();
 
+    // the same cards linked again: keep the earlier link (and its sync history), drop this one
+    var fresh = duplicates != null ? duplicates.describe(itemId, accessToken) : null;
+    var earlier = fresh != null ? duplicates.earlierLinkOf(body.username(), fresh) : null;
+    if (earlier != null) {
+      List<String> kept = duplicates.keepEarlier(body.username(), earlier, fresh, accessToken, body.account_ids());
+      return ResponseEntity.ok(Map.of("ok", true, "duplicate", true, "item_id", earlier.itemId(),
+          "selected_accounts", kept, "message", "These accounts are already linked."));
+    }
+
     tokenStore.saveAccessToken(body.username(), itemId, accessToken);
+    if (duplicates != null) duplicates.forget(body.username());
 
     List<String> selected = body.account_ids();
     if (selected == null || selected.isEmpty()) {

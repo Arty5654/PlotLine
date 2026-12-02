@@ -35,6 +35,23 @@ public class AccountDirectory {
         }
     }
 
+    /** lowercase username → how its owner typed it ("artyneon" → "ArtyNeon"); unknown names are left out */
+    public java.util.Map<String, String> displayNames(java.util.Collection<String> usernames) {
+        java.util.Map<String, String> out = new java.util.HashMap<>();
+        String[] names = usernames.stream().filter(java.util.Objects::nonNull).map(u -> normalize(u))
+                .filter(u -> !u.isEmpty()).distinct().toArray(String[]::new);
+        if (names.length == 0) return out;
+        jdbc.query(con -> {
+            var statement = con.prepareStatement("select username, display_username from accounts where username = any(?)");
+            statement.setArray(1, con.createArrayOf("text", names));
+            return statement;
+        }, row -> {
+            String display = row.getString(2);
+            out.put(row.getString(1), display != null && !display.isBlank() ? display : row.getString(1));
+        });
+        return out;
+    }
+
     public void delete(String username) {
         jdbc.update("delete from accounts where username = ?", normalize(username));
     }

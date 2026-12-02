@@ -8,9 +8,11 @@ struct ChatMessageRow: View {
     let allEmojis: [String]
     let onReactTap: () -> Void
     let onReplyTap: ()  -> Void
+    let onShowReactions: () -> Void
+    var onDelete: () -> Void = { }
 
-    private var isMine: Bool { msg.creator == currentUsername }
-    private var replyCount: Int { msg.replies.values.reduce(0) { $0 + $1.count } }
+    private var isMine: Bool { msg.creator.lowercased() == currentUsername.lowercased() }
+    private var replyCount: Int { msg.thread.count }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -23,7 +25,7 @@ struct ChatMessageRow: View {
                     Text(isMine ? "You" : msg.creator)
                         .font(.subheadline.weight(.semibold))
                     Spacer()
-                    Text(msg.timestamp, style: .time)
+                    Text(msg.stamp)
                         .font(.caption)
                         .foregroundColor(PLColor.textSecondary)
                 }
@@ -32,13 +34,16 @@ struct ChatMessageRow: View {
                     .font(.body)
                     .fixedSize(horizontal: false, vertical: true)
 
-                if !msg.reactions.isEmpty {
-                    ReactionBubbles(message: msg)
-                        .environmentObject(vm)
-                }
+                ReactionStrip(names: msg.reactedBy ?? [:], counts: msg.reactions, me: currentUsername,
+                              onTap: { emoji in Task { await vm.toggleReaction(to: msg, emoji: emoji) } },
+                              onHold: onShowReactions)
             }
             .contentShape(Rectangle())
             .onTapGesture { onReplyTap() }
+            // holding the message shows who reacted
+            .onLongPressGesture(minimumDuration: 0.4) {
+                if !msg.reactions.isEmpty { onShowReactions() }
+            }
 
             HStack(spacing: 20) {
                 Button(action: onReactTap) {
@@ -47,9 +52,16 @@ struct ChatMessageRow: View {
                 .accessibilityLabel("React")
 
                 Button(action: onReplyTap) {
-                    Label(replyCount == 0 ? "Reply" : "\(replyCount) \(replyCount == 1 ? "reply" : "replies")",
+                    Label(replyCount == 0 ? "Comment" : "\(replyCount) \(replyCount == 1 ? "comment" : "comments")",
                           systemImage: "arrowshape.turn.up.left")
                         .font(.footnote)
+                }
+                if isMine {
+                    Spacer()
+                    Button(action: onDelete) {
+                        Image(systemName: "trash")
+                    }
+                    .accessibilityLabel("Delete post")
                 }
             }
             .buttonStyle(BorderlessButtonStyle())

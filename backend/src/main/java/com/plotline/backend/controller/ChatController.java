@@ -21,6 +21,8 @@ import com.plotline.backend.security.CurrentUser;
 import com.plotline.backend.security.ForbiddenException;
 import com.plotline.backend.service.ChatMessageService;
 import com.plotline.backend.service.FriendsService;
+import com.plotline.backend.social.CommentThread;
+import com.plotline.backend.social.PostComment;
 
 import static com.plotline.backend.util.UsernameUtils.normalize;
 
@@ -32,8 +34,16 @@ public class ChatController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.plotline.backend.push.PushService push;
 
-    private void sendPush(String username, String title, String body, String destination) {
-        if (push != null) push.send(username, new com.plotline.backend.push.PushService.Message(title, body, destination));
+    // names as people typed them ("ArtyNeon"), for what the app shows
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.plotline.backend.social.DisplayNames names;
+
+    private ChatMessage shown(ChatMessage message) { return names != null ? names.show(message) : message; }
+    private String nameOf(String username) { return names != null ? names.of(username) : username; }
+
+    // opens Friends on its Chat tab
+    private void sendPush(String username, String title, String body) {
+        if (push != null) push.send(username, new com.plotline.backend.push.PushService.Message(title, body, "friends", "chat"));
     }
 
 
@@ -51,7 +61,8 @@ public class ChatController {
     public List<ChatMessage> getFeed(@RequestParam String userId) throws Exception {
 
         List<String> friendIds = friendsService.getFriendList(userId).getFriends();
-        return chatService.getMessagesFor(userId, friendIds);
+        List<ChatMessage> messages = chatService.getMessagesFor(userId, friendIds);
+        return names != null ? names.showMessages(messages) : messages;
 
     }
 
@@ -60,10 +71,10 @@ public class ChatController {
     @ActingUser({"userId", "creator"})
     public ChatMessage postMessage(@RequestParam String userId,
                                    @RequestBody ChatMessage message) throws JsonProcessingException {
-        return chatService.postMessage(userId, message);
+        return shown(chatService.postMessage(userId, message));
     }
 
-    // adds reaction to a post
+    // adds my reaction to a post (once per emoji; I can add several emojis)
     @PostMapping(path = "/{owner}/{messageId}/reactions",
                  consumes = MediaType.APPLICATION_JSON_VALUE)
     @ActingUser(others = {"owner"})
@@ -72,23 +83,82 @@ public class ChatController {
                                    @RequestBody Map<String,String> body) throws IOException {
         requireOwnOrFriend(owner);
         String emoji = body.get("emoji");
-        ChatMessage updated = chatService.addReaction(owner, messageId, emoji);
         String me = CurrentUser.require();
-        if (!CurrentUser.is(owner)) sendPush(owner, "New reaction", me + " reacted " + emoji + " to your post.", "friends");
-        return updated;
+        ChatMessage before = chatService.get(owner, messageId);
+        boolean already = before != null && before.getReactedBy().getOrDefault(emoji, List.of()).stream().anyMatch(u -> u.equalsIgnoreCase(me));
+        ChatMessage updated = chatService.react(owner, messageId, me, emoji, true);
+        if (!already && !CurrentUser.is(owner)) sendPush(owner, "New reaction", nameOf(me) + " reacted " + emoji + " to your post.");
+        return shown(updated);
     }
 
-    //removes a reaction from post
+    // takes back my reaction
     @DeleteMapping(path = "/{owner}/{messageId}/reactions")
     @ActingUser(others = {"owner"})
     public ChatMessage removeReaction(@PathVariable String owner,
                                       @PathVariable String messageId,
                                       @RequestParam String emoji) throws IOException {
         requireOwnOrFriend(owner);
-        return chatService.removeReaction(owner, messageId, emoji);
+        return shown(chatService.react(owner, messageId, CurrentUser.require(), emoji, false));
     }
 
-    // adds reply to post
+    // deletes my own post (with its reactions and comments)
+    @DeleteMapping(path = "/{owner}/{messageId}")
+    @ActingUser(others = {"owner"})
+    public Map<String, Object> deletePost(@PathVariable String owner, @PathVariable String messageId) {
+        if (!CurrentUser.is(owner)) throw new ForbiddenException("You can only delete your own posts.");
+        chatService.deletePost(owner, messageId);
+        return Map.of("success", true);
+    }
+
+    // comments: a top-level comment, or a reply to one ("replyTo": the comment answered)
+    @PostMapping(path = "/{owner}/{messageId}/comments", consumes = MediaType.APPLICATION_JSON_VALUE)
+    @ActingUser(others = {"owner"})
+    public ChatMessage addComment(@PathVariable String owner,
+                                  @PathVariable String messageId,
+                                  @RequestBody Map<String,String> body) throws IOException {
+        requireOwnOrFriend(owner);
+        String me = CurrentUser.require();
+        ChatMessageService.Commented done = chatService.comment(owner, messageId, me, body.get("text"), body.get("replyTo"));
+        notifyComment(owner, me, done.comment());
+        return shown(done.message());
+    }
+
+    // deletes a comment (and its replies): mine, or any on my own post
+    @DeleteMapping(path = "/{owner}/{messageId}/comments/{commentId}")
+    @ActingUser(others = {"owner"})
+    public ChatMessage deleteComment(@PathVariable String owner,
+                                     @PathVariable String messageId,
+                                     @PathVariable String commentId) throws IOException {
+        requireOwnOrFriend(owner);
+        return shown(chatService.deleteComment(owner, messageId, CurrentUser.require(), commentId));
+    }
+
+    @PostMapping(path = "/{owner}/{messageId}/comments/{commentId}/reactions", consumes = MediaType.APPLICATION_JSON_VALUE)
+    @ActingUser(others = {"owner"})
+    public ChatMessage reactToComment(@PathVariable String owner,
+                                      @PathVariable String messageId,
+                                      @PathVariable String commentId,
+                                      @RequestBody Map<String,String> body) throws IOException {
+        requireOwnOrFriend(owner);
+        String me = CurrentUser.require();
+        String emoji = body.get("emoji");
+        ChatMessageService.Commented done = chatService.reactToComment(owner, messageId, me, commentId, emoji, true);
+        String writer = done.comment().getCreator();
+        if (!writer.equalsIgnoreCase(me)) sendPush(writer, "New reaction", nameOf(me) + " reacted " + emoji + " to your comment.");
+        return shown(done.message());
+    }
+
+    @DeleteMapping(path = "/{owner}/{messageId}/comments/{commentId}/reactions")
+    @ActingUser(others = {"owner"})
+    public ChatMessage unreactToComment(@PathVariable String owner,
+                                        @PathVariable String messageId,
+                                        @PathVariable String commentId,
+                                        @RequestParam String emoji) throws IOException {
+        requireOwnOrFriend(owner);
+        return shown(chatService.reactToComment(owner, messageId, CurrentUser.require(), commentId, emoji, false).message());
+    }
+
+    // older app versions: a reply is a top-level comment
     @PostMapping(path = "/{owner}/{messageId}/replies",
     consumes = MediaType.APPLICATION_JSON_VALUE)
     @ActingUser(others = {"owner"})
@@ -97,28 +167,37 @@ public class ChatController {
       @PathVariable String messageId,
       @RequestBody Map<String,String> body) throws IOException {
         requireOwnOrFriend(owner);
-      
         String userId = body.get("userId");
         String text   = body.get("text");
-        if (userId == null || text == null) { 
+        if (userId == null || text == null) {
           throw new IllegalArgumentException("Missing userId or text");
         }
-      ChatMessage updated = chatService.addReply(owner, messageId, userId, text);
-      if (!CurrentUser.is(owner)) {
-          String preview = text.length() > 80 ? text.substring(0, 77) + "..." : text;
-          sendPush(owner, "New reply", CurrentUser.require() + " replied: " + preview, "friends");
-      }
-      return updated;
+        String me = CurrentUser.require();
+        ChatMessageService.Commented done = chatService.comment(owner, messageId, me, text, null);
+        notifyComment(owner, me, done.comment());
+        return shown(done.message());
     }
 
-    // removes reply from post
+    // older app versions: takes back one of my replies by its text
     @DeleteMapping(path = "/{owner}/{messageId}/replies")
     @ActingUser(others = {"owner"})
     public ChatMessage removeReply(@PathVariable String owner,
                                    @PathVariable String messageId,
                                    @RequestParam String reply) throws IOException {
         requireOwnOrFriend(owner);
-        return chatService.removeReply(owner, messageId, CurrentUser.require(), reply);
+        return shown(chatService.removeReplyByText(owner, messageId, CurrentUser.require(), reply));
+    }
+
+    /** the person answered hears about a reply; the post's owner about any comment (once each, never yourself) */
+    private void notifyComment(String owner, String me, PostComment comment) {
+        String preview = CommentThread.preview(comment.getText());
+        String answered = comment.getReplyTo();
+        if (answered != null && !answered.equalsIgnoreCase(me)) {
+            sendPush(answered, "New reply", nameOf(me) + " replied to you: " + preview);
+        }
+        if (!CurrentUser.is(owner) && (answered == null || !answered.equalsIgnoreCase(owner))) {
+            sendPush(owner, "New comment", nameOf(me) + " commented on your post: " + preview);
+        }
     }
 
     // you can react to / reply on your own messages and your friends' messages

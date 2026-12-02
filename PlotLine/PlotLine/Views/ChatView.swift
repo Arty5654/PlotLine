@@ -5,9 +5,10 @@ struct ChatView: View {
     @EnvironmentObject var friendsVM: FriendsViewModel
     @State private var reactingTo: ChatMessage?
     @State private var replyingTo: ChatMessage?
+    @State private var whoReacted: ChatMessage?
+    @State private var deleting: ChatMessage?
 
-    private let allEmojis = ["👍","❤️","😂","🎉","😮","😢","😡","🔥","👏","🙏","🤔","😍","😭","😎","🙌","💯","🤯","👎","🥳","🤗",
-                             "😤","😳","😆","🤩","😬","😇","💔","👀","🍀","🫶","🧡","💥","😴","🫠","😐","😜","🎯","🫢"]
+    private let allEmojis = ReactionEmojis.all
 
     var body: some View {
         VStack(spacing: 0) {
@@ -20,7 +21,9 @@ struct ChatView: View {
                                 currentUsername: vm.username,
                                 allEmojis: allEmojis,
                                 onReactTap: { reactingTo = msg },
-                                onReplyTap: { replyingTo = msg }
+                                onReplyTap: { replyingTo = msg },
+                                onShowReactions: { whoReacted = msg },
+                                onDelete: { deleting = msg }
                             )
                             .environmentObject(vm)
                             .id(msg.id)
@@ -82,6 +85,18 @@ struct ChatView: View {
                 Task { await vm.react(to: msg, emoji: emoji) }
                 reactingTo = nil
             }
+        }
+        .alert("Delete this post?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+               presenting: deleting) { msg in
+            Button("Delete", role: .destructive) { Task { await vm.deletePost(msg) } }
+            Button("Cancel", role: .cancel) { }
+        } message: { msg in
+            let comments = msg.thread.count
+            Text(comments > 0 ? "Its \(comments == 1 ? "comment" : "\(comments) comments") and reactions will be deleted too."
+                              : "This can't be undone.")
+        }
+        .sheet(item: $whoReacted) { msg in
+            WhoReactedSheet(names: msg.reactedBy ?? [:], counts: msg.reactions, me: vm.username)
         }
         .sheet(item: $replyingTo) { msg in
             ReplySheet(message: msg)

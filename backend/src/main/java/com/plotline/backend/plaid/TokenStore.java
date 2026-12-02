@@ -12,5 +12,7 @@ public interface TokenStore {
 
   void saveSelectedAccounts(String username, String itemId, List<String> accountIds);
   List<String> getSelectedAccounts(String username, String itemId);
+  /** forgets one linked bank login (its token and selected accounts); the caller removes it at Plaid */
+  void removeItem(String username, String itemId);
   void deleteUser(String username); // removes all tokens and selected accounts (account deletion)
 }

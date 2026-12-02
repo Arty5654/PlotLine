@@ -49,6 +49,9 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
 
     // a push from the server says which screen it's about ("friends", "calendar", "grocery", "budget")
     static var pendingDestination: String?
+    static var pendingTab: String?
+    /// a link (invite, plotline://) that opened the app before Home was showing; Home opens it
+    static var pendingLink: [String: Any]?
 
     // Ensure notifications appear in foreground
     func userNotificationCenter(
@@ -57,6 +60,10 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
         print("Notification received while app is in foreground")
+        // "accepted your friend request": the Friends page and profiles update without reopening them
+        if notification.request.content.userInfo["destination"] as? String == "friends" {
+            NotificationCenter.default.post(name: .plotlineFriendsChanged, object: nil)
+        }
         completionHandler([.banner, .sound, .badge])
     }
 
@@ -70,7 +77,10 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
 
         if let destination = userInfo["destination"] as? String {
             AppDelegate.pendingDestination = destination // the app may still be starting
-            NotificationCenter.default.post(name: .plotlineDeepLink, object: nil, userInfo: ["destination": destination])
+            var info: [String: String] = ["destination": destination]
+            if let tab = userInfo["tab"] as? String { info["tab"] = tab }   // Friends: "chat" or "feed"
+            AppDelegate.pendingTab = info["tab"]
+            NotificationCenter.default.post(name: .plotlineDeepLink, object: nil, userInfo: info)
         }
 
         // a bill that changes each month (utilities): open Monthly Costs to enter the amount

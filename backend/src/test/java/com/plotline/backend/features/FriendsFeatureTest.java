@@ -158,4 +158,55 @@ class FriendsFeatureTest extends FeatureTestBase {
         String after = ok(getAs(me, "/chat/get-feed").param("userId", me.name())).toString();
         assertThat(after).contains("Hey!");
     }
+
+    @Test
+    @DisplayName("Sharing as the app sends it (no likes/comments fields): friends see it with an empty thread, strangers don't")
+    void shareLikeTheApp() throws Exception {
+        User me = newUser(), friend = newUser(), stranger = newUser();
+        befriend(me, friend);
+        String postId = UUID.randomUUID().toString();
+        // exactly what ShareGoalSheet encodes for a long-term goal (nil fields are left out)
+        String body = "{\"id\":\"" + postId + "\",\"username\":\"" + me.name() + "\",\"goal\":{\"id\":\"" + UUID.randomUUID()
+                + "\",\"title\":\"Save $1,000\",\"steps\":[{\"id\":\"" + UUID.randomUUID() + "\",\"name\":\"Open savings\",\"isCompleted\":true}],"
+                + "\"reminders\":[]},\"comment\":\"Halfway!\"}";
+        call(as(me, post("/api/goals/friends-feed/{u}/post", me.name()))
+                .contentType(org.springframework.http.MediaType.APPLICATION_JSON).content(body), 200);
+
+        JsonNode seen = null;
+        for (JsonNode p : ok(getAs(friend, "/api/goals/friends-feed/{u}", friend.name()))) if (p.get("id").asText().equals(postId)) seen = p;
+        assertThat(seen).as("the friend sees the post").isNotNull();
+        assertThat(seen.get("goal").get("title").asText()).isEqualTo("Save $1,000");
+        assertThat(seen.get("comment").asText()).isEqualTo("Halfway!");
+        assertThat(seen.get("thread").size()).isZero();
+        assertThat(seen.get("likedBy").size()).isZero();
+        assertThat(ok(getAs(stranger, "/api/goals/friends-feed/{u}", stranger.name())).toString()).doesNotContain(postId);
+        // and it's in my own feed ("My posts")
+        assertThat(ok(getAs(me, "/api/goals/friends-feed/{u}", me.name())).toString()).contains(postId);
+
+        // a weekly goal shared with one chosen friend, as the app sends it
+        User other = newUser();
+        befriend(me, other);
+        String weeklyId = UUID.randomUUID().toString();
+        String weekly = "{\"id\":\"" + weeklyId + "\",\"username\":\"" + me.name() + "\",\"goal\":{\"id\":\"" + UUID.randomUUID()
+                + "\",\"title\":\"Gym 3x\",\"steps\":[],\"reminders\":[]},\"weeklyGoal\":{\"name\":\"Gym 3x\",\"priority\":\"High\",\"completed\":false},"
+                + "\"audience\":[\"" + friend.name() + "\"]}";
+        call(as(me, post("/api/goals/friends-feed/{u}/post", me.name()))
+                .contentType(org.springframework.http.MediaType.APPLICATION_JSON).content(weekly), 200);
+        assertThat(ok(getAs(friend, "/api/goals/friends-feed/{u}", friend.name())).toString()).contains(weeklyId);
+        assertThat(ok(getAs(other, "/api/goals/friends-feed/{u}", other.name())).toString()).doesNotContain(weeklyId);
+    }
+
+    @Test
+    @DisplayName("Invite link: the page opens the app's add-friend link for that name, needs no login, and strips odd characters")
+    void inviteLink() throws Exception {
+        String page = mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/invite").param("from", "ArtyNeon"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(page).contains("plotline://add-friend?from=ArtyNeon").contains("Add ArtyNeon on PlotLine");
+
+        String hostile = mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/invite")
+                        .param("from", "<script>x</script>\"'"))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(hostile).doesNotContain("<script>x").doesNotContain("from=\"");
+    }
 }

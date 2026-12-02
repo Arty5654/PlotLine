@@ -28,6 +28,16 @@ class FriendsViewModel: ObservableObject {
         }
     }
     
+    /// the automatic refresh: no error alerts (offline for a moment is fine), and only changes trigger a redraw
+    func refreshQuietly(for username: String) async {
+        if let list = try? await FriendsAPI.fetchFriendList(username: username), list.friends != friends {
+            friends = list.friends
+        }
+        if let requests = try? await FriendsAPI.fetchFriendRequests(username: username), requests.pendingRequests != pendingRequests {
+            pendingRequests = requests.pendingRequests
+        }
+    }
+
     func loadPendingRequests(for username: String) async {
         do {
             let requestList = try await FriendsAPI.fetchFriendRequests(username: username)

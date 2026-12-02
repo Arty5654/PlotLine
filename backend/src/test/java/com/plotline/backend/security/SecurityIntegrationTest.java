@@ -432,7 +432,7 @@ class SecurityIntegrationTest {
                     .andExpect(status().isForbidden());
             mockMvc.perform(asAlice(delete("/chat/carol/m1/replies").param("reply", "r1")))
                     .andExpect(status().isOk());
-            verify(chatMessageService).removeReply("carol", "m1", "alice", "r1");
+            verify(chatMessageService).removeReplyByText("carol", "m1", "alice", "r1");
         }
     }
 

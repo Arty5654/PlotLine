@@ -172,8 +172,24 @@ public class AuthController {
     private AuthResponse withTerms(AuthResponse response) {
         if (response.isSuccess() && response.getDisplayUsername() != null) {
             response.setNeedsTerms(authService.needsTerms(response.getDisplayUsername(), LegalController.TERMS_VERSION));
+            // still has to verify a phone: the number they signed up with (or last used), for the verify screen
+            if ("Needs Verification".equals(response.getError())) {
+                var record = authService.getUserRecord(response.getDisplayUsername());
+                if (record != null && record.getPhone() != null && !record.getPhone().isBlank()) {
+                    response.setPhone(phoneForApp(record.getPhone()));
+                }
+            }
         }
         return response;
+    }
+
+    /** the 10 digits the verify screen shows ("+1 (555) 555-0123" → "5555550123"); other formats as digits */
+    static String phoneForApp(String stored) {
+        try {
+            return com.plotline.backend.service.SmsService.tenDigits(stored);
+        } catch (IllegalArgumentException e) {
+            return stored.replaceAll("\\D", "");
+        }
     }
 
     @PostMapping("/change-password")

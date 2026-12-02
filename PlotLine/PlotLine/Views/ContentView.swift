@@ -29,8 +29,46 @@ struct ContentView: View {
     @State private var navigateToGrocery = false
     @State private var navigateToQuiz = false
     @StateObject private var getStarted = GetStartedModel()
-    @State private var friendInviteSender: String = ""
-    @State private var isFriendInvitePresented = false
+    /// an invite link's sender: their profile opens (set together with the sheet, so it never opens blank)
+    @State private var friendInviteSender: String?
+
+    /// goes where a notification or in-app link points
+    private func openDeepLink(_ destination: String, _ info: [AnyHashable: Any]?) {
+        switch destination {
+        case "nutrition":   navigateToNutrition = true
+        case "budget":      budgetTab = "Budgeting"; navigateToBudget = true
+        case "plan":        budgetTab = "Plan"; navigateToBudget = true
+        case "goals":       navigateToGoals = true
+        case "friends":     SocialRouter.shared.open(info?["tab"] as? String); isFriendsPresented = true
+        case "calendar":    navigateToCalendar = true
+        case "grocery":     navigateToGrocery = true
+        case "add-friend":
+            if let sender = info?["from"] as? String, !sender.isEmpty {
+                friendInviteSender = sender
+            }
+        default: break
+        }
+    }
+
+    /// closes any sheet on top of Home, then runs `then` once it's gone (right away if there's none)
+    private func closeSheets(then: @escaping () -> Void) {
+        let ownSheet = isProfilePresented || isFriendsPresented || friendInviteSender != nil
+        isProfilePresented = false
+        isFriendsPresented = false
+        friendInviteSender = nil
+        // a sheet a page opened itself (the paywall, an editor...): UIKit closes it
+        let root = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .first(where: \.isKeyWindow)?.rootViewController
+        let otherSheet = !ownSheet && root?.presentedViewController != nil
+        if otherSheet { root?.dismiss(animated: true) }
+        if ownSheet || otherSheet {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: then)
+        } else {
+            then()
+        }
+    }
 
     var body: some View {
         NavigationStack {
@@ -105,9 +143,9 @@ struct ContentView: View {
                     .environmentObject(friendsVM)
                     .environmentObject(chatVM)
             }
-            .sheet(isPresented: $isFriendInvitePresented) {
+            .sheet(item: $friendInviteSender) { sender in
                 NavigationStack {
-                    FriendProfileView(username: friendInviteSender)
+                    FriendProfileView(username: sender)
                         .environmentObject(friendsVM)
                 }
             }
@@ -172,22 +210,16 @@ struct ContentView: View {
                 if request != nil { navigateToCosts = true }
             }
             .onReceive(NotificationCenter.default.publisher(for: .plotlineDeepLink)) { notification in
+                AppDelegate.pendingLink = nil   // handled here (Home was showing)
                 guard let destination = notification.userInfo?["destination"] as? String else { return }
-                switch destination {
-                case "nutrition":   navigateToNutrition = true
-                case "budget":      budgetTab = "Budgeting"; navigateToBudget = true
-                case "plan":        budgetTab = "Plan"; navigateToBudget = true
-                case "goals":       navigateToGoals = true
-                case "friends":     isFriendsPresented = true
-                case "calendar":    navigateToCalendar = true
-                case "grocery":     navigateToGrocery = true
-                case "add-friend":
-                    if let sender = notification.userInfo?["from"] as? String, !sender.isEmpty {
-                        friendInviteSender = sender
-                        isFriendInvitePresented = true
-                    }
-                default: break
+                // already there: just switch to the notification's tab
+                if destination == "friends" && isFriendsPresented {
+                    SocialRouter.shared.open(notification.userInfo?["tab"] as? String)
+                    return
                 }
+                // a sheet on top (Profile, a friend's profile, a page's own sheet) would hide the page
+                // or keep Friends from opening at all: close it first, then go
+                closeSheets { openDeepLink(destination, notification.userInfo) }
             }
         }
         .task {
@@ -212,9 +244,17 @@ struct ContentView: View {
             // back on Home (after the quiz, a goal, a friend...): tick off what's done
             Task { await getStarted.refresh(friendCount: friendsVM.friends.count) }
             // a push notification opened the app: go where it points
+            // a link that opened the app before Home showed (e.g. an invite link, cold start)
+            if let link = AppDelegate.pendingLink {
+                AppDelegate.pendingLink = nil
+                NotificationCenter.default.post(name: .plotlineDeepLink, object: nil, userInfo: link)
+            }
             if let destination = AppDelegate.pendingDestination {
                 AppDelegate.pendingDestination = nil
-                NotificationCenter.default.post(name: .plotlineDeepLink, object: nil, userInfo: ["destination": destination])
+                var info = ["destination": destination]
+                if let tab = AppDelegate.pendingTab { info["tab"] = tab }
+                AppDelegate.pendingTab = nil
+                NotificationCenter.default.post(name: .plotlineDeepLink, object: nil, userInfo: info)
             }
             // Handle pending notification navigation from cold start
             if let userInfo = AppDelegate.pendingNotificationUserInfo {

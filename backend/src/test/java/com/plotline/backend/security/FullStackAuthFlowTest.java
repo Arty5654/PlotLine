@@ -234,13 +234,20 @@ class FullStackAuthFlowTest {
         assertThat(blocked.get("error").asText()).isEqualTo("Needs Verification");
         JsonNode refreshed = call(as(dave, post("/auth/refresh")), 200);
         assertThat(refreshed.get("error").asText()).isEqualTo("Needs Verification");
+        // the verify screen is filled in with the number they signed up with, even after a restart
+        assertThat(refreshed.path("phone").asText()).isEqualTo("5555550123");
+        JsonNode signIn = call(withKey(post("/auth/signin")).contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(Map.of("username", "dave", "password", "Password1"))), 200);
+        assertThat(signIn.path("phone").asText()).isEqualTo("5555550123");
 
         // the verification step itself is reachable
         call(json(dave, post("/sms/verify-code"),
                 Map.of("phoneNumber", "5555550123", "code", "123456", "username", "dave")), 200);
         markPhoneVerified("dave");
         call(as(dave, get("/friends/get-friends").param("username", "dave")), 200);
-        assertThat(call(as(dave, post("/auth/refresh")), 200).path("error").isNull()).isTrue();
+        JsonNode verified = call(as(dave, post("/auth/refresh")), 200);
+        assertThat(verified.path("error").isNull()).isTrue();
+        assertThat(verified.path("phone").isNull()).as("only sent while verification is needed").isTrue();
 
         // same for the terms: an outdated acceptance blocks everything except accepting them
         authService.updateUserRecord("dave", r -> r.setTermsVersion("2025-01-01"));

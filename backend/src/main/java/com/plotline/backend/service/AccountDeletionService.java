@@ -65,6 +65,10 @@ public class AccountDeletionService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.plotline.backend.push.PushService pushService;
 
+    // their reactions and comments on friends' chat posts (optional: tests that build this by hand have none)
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ChatMessageService chatMessageService;
+
     public AccountDeletionService(S3Client s3Client, AuthService authService, AppleSignInService appleSignInService,
                                   AppleTokenRevoker appleTokenRevoker, FriendsService friendsService,
                                   FriendsFeedService friendsFeedService, GroceryListService groceryListService,
@@ -137,6 +141,13 @@ public class AccountDeletionService {
         // 3. Friends: unfriend everyone (also revokes calendar access and event invites both ways)
         try {
             for (String friend : new ArrayList<>(friendsService.getFriendList(user).getFriends())) {
+                if (chatMessageService != null) {
+                    try {
+                        chatMessageService.removeUserFrom(friend, user);
+                    } catch (Exception e) {
+                        log.error("Failed to clean {}'s chat posts: {}", friend, e.getMessage());
+                    }
+                }
                 try {
                     friendsService.removeFriend(user, friend);
                 } catch (Exception e) {
@@ -177,7 +188,8 @@ public class AccountDeletionService {
 
         // 7. Everything stored under the user (account.json is kept for last)
         try {
-            deletePrefix("chat-messages/" + user + "/");
+            deletePrefix("chat-messages/" + user + "/");   // the old copies
+            if (chatMessageService != null) chatMessageService.deleteAllBy(user);
             deletePrefix("users/" + user + "/", "users/" + user + "/account.json");
         } catch (Exception e) {
             log.error("deleteAccount failed", e);

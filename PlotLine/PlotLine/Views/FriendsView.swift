@@ -71,7 +71,18 @@ struct FriendsView: View {
             }
             .environmentObject(viewModel)
         }
-        .task { await reloadData() }
+        // a request accepted (or one coming in) shows up without closing the page
+        .task {
+            await reloadData()
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                if Task.isCancelled { break }
+                await viewModel.refreshQuietly(for: currentUsername)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .plotlineFriendsChanged)) { _ in
+            Task { await viewModel.refreshQuietly(for: currentUsername) }
+        }
         .alert(isPresented: Binding<Bool>(
             get: { viewModel.errorMessage != nil },
             set: { _ in viewModel.errorMessage = nil }

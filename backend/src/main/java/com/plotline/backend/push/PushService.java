@@ -25,7 +25,9 @@ public class PushService {
     private static final Logger log = LoggerFactory.getLogger(PushService.class);
 
     /** a notification; `destination` is the screen tapping it opens (friends, calendar, grocery, budget) */
-    public record Message(String title, String body, String destination) { }
+    public record Message(String title, String body, String destination, String tab) {
+        public Message(String title, String body, String destination) { this(title, body, destination, null); }
+    }
 
     private final JdbcTemplate jdbc;
     private final ApnsClient apns;
@@ -100,6 +102,7 @@ public class PushService {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("aps", aps);
         if (message.destination() != null) body.put("destination", message.destination());
+        if (message.tab() != null) body.put("tab", message.tab());   // which tab of that screen ("chat", "feed")
         return json.writeValueAsString(body);
     }
 }

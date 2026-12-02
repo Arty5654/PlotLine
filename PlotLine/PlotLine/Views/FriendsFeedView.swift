@@ -11,6 +11,23 @@ struct FriendsFeedView: View {
     }
     @State private var showOnlyMyPosts = false
     @State private var newComments: [UUID: String] = [:]
+    @State private var replyingTo: [UUID: PostComment] = [:]
+    @State private var sending: Set<UUID> = []
+    @State private var pickingFor: FeedComment?
+    @State private var whoReacted: FeedComment?
+    @State private var deleting: FeedComment?
+    @State private var selectedUser: String?
+    // see loadFeed: an older refresh never undoes a newer change
+    @State private var changes = 0
+    @State private var loadsStarted = 0
+    @State private var loadShown = 0
+
+    /// a comment on a post (for the emoji picker, who reacted, and delete)
+    struct FeedComment: Identifiable {
+        let post: FriendPost
+        let comment: PostComment
+        var id: String { comment.id }
+    }
 
     
     /* Fetch the logged-in username from UserDefaults */
@@ -65,15 +82,43 @@ struct FriendsFeedView: View {
                 .padding(.horizontal, PLSpacing.lg)
                 .padding(.bottom, PLSpacing.lg)
             }
-            .refreshable { fetchFriendsFeed() }
+            .refreshable { await loadFeed() }
         }
         .navigationTitle("Friends Feed")
         .navigationBarTitleDisplayMode(.inline)
+        .navigationDestination(item: $selectedUser) { user in
+            FriendProfileView(username: user)
+        }
+        .sheet(item: $pickingFor) { target in
+            EmojiPickerView(emojis: ReactionEmojis.all) { emoji in
+                Task { await reactToComment(target.comment, on: target.post, emoji: emoji, add: true) }
+                pickingFor = nil
+            }
+            .presentationDetents([.medium])
+        }
+        .sheet(item: $whoReacted) { target in
+            WhoReactedSheet(names: target.comment.reactions ?? [:], me: username)
+        }
+        // a centered alert (an action sheet pops up from the top of the feed on newer iOS)
+        .alert("Delete this comment?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+               presenting: deleting) { target in
+            Button("Delete", role: .destructive) {
+                Task { await deleteComment(target.comment, on: target.post) }
+            }
+            Button("Cancel", role: .cancel) { }
+        } message: { target in
+            let replies = (target.post.thread ?? []).filter { $0.parentId == target.comment.id }.count
+            Text(target.comment.parentId == nil && replies > 0
+                 ? "Its \(replies == 1 ? "reply" : "\(replies) replies") will be deleted too."
+                 : "This can't be undone.")
+        }
         .task {
-            fetchFriendsFeed()
+            await loadFeed()
+            // friends' new comments and reactions show up within a few seconds (like Chat)
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 15_000_000_000)
-                fetchFriendsFeed()
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                if Task.isCancelled { break }
+                await loadFeed(quiet: true)
             }
         }
     }
@@ -155,11 +200,11 @@ struct FriendsFeedView: View {
                         .foregroundColor(.red)
                 } else {
                     Button { likePost(post) } label: {
-                        Image(systemName: likes.contains(username) ? "heart.fill" : "heart")
+                        Image(systemName: Reactions.includes(likes, username) ? "heart.fill" : "heart")
                             .foregroundColor(.red)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(likes.contains(username) ? "Unlike" : "Like")
+                    .accessibilityLabel(Reactions.includes(likes, username) ? "Unlike" : "Like")
                 }
                 Text("\(likes.count) \(likes.count == 1 ? "like" : "likes")")
                     .font(.footnote)
@@ -173,88 +218,69 @@ struct FriendsFeedView: View {
                 Spacer()
             }
 
-            if let comments = post.comments, !comments.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    ForEach(comments, id: \.self) { comment in
-                        commentText(comment)
-                    }
-                }
+            let comments = thread(of: post)
+            if !comments.isEmpty {
+                CommentThreadView(comments: comments, me: username, postOwner: post.username,
+                                  actions: commentActions(for: post), compact: true)
             }
 
-            // comment box (friends' posts only)
-            if !isMine {
-                let draft = newComments[post.id] ?? ""
-                HStack(spacing: 8) {
-                    TextField("Add a comment…", text: Binding(
-                        get: { newComments[post.id] ?? "" },
-                        set: { newComments[post.id] = $0 }
-                    ))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(Color(.systemBackground))
-                    .clipShape(Capsule())
-
-                    Button {
-                        let text = draft.trimmingCharacters(in: .whitespaces)
-                        if !text.isEmpty { commentOnPost(post, text) }
-                    } label: {
-                        Image(systemName: "paperplane.fill")
-                    }
-                    .disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty)
-                    .accessibilityLabel("Send comment")
-                }
+            // anyone who sees the post can comment, the author too (to answer)
+            CommentComposer(
+                text: Binding(get: { newComments[post.id] ?? "" }, set: { newComments[post.id] = $0 }),
+                replyingTo: Binding(get: { replyingTo[post.id] }, set: { replyingTo[post.id] = $0 }),
+                sending: sending.contains(post.id)
+            ) {
+                Task { await commentOnPost(post) }
             }
         }
         .plCard()
     }
 
-    // "name: text" with the name in bold
-    private func commentText(_ comment: String) -> some View {
-        let parts = comment.split(separator: ":", maxSplits: 1).map(String.init)
-        if parts.count == 2 {
-            return Text(parts[0]).font(.footnote.weight(.semibold)) + Text(":" + parts[1]).font(.footnote)
+    /// the post's comments (an older server sends only "name: text")
+    private func thread(of post: FriendPost) -> [PostComment] {
+        if let thread = post.thread { return thread }
+        return (post.comments ?? []).enumerated().map { i, line in
+            let parts = line.split(separator: ":", maxSplits: 1).map { String($0).trimmingCharacters(in: .whitespaces) }
+            return parts.count == 2 ? PostComment(id: "\(post.id)-\(i)", creator: parts[0], text: parts[1])
+                                    : PostComment(id: "\(post.id)-\(i)", creator: "", text: line)
         }
-        return Text(comment).font(.footnote)
+    }
+
+    private func commentActions(for post: FriendPost) -> CommentActions {
+        CommentActions(
+            reply: { replyingTo[post.id] = $0 },
+            react: { pickingFor = FeedComment(post: post, comment: $0) },
+            toggleReaction: { comment, emoji in
+                Task { await reactToComment(comment, on: post, emoji: emoji, add: !Reactions.includes(comment.reactions?[emoji], username)) }
+            },
+            showReactions: { whoReacted = FeedComment(post: post, comment: $0) },
+            delete: { deleting = FeedComment(post: post, comment: $0) },
+            openProfile: { user in if !user.isEmpty && user.lowercased() != username.lowercased() { selectedUser = user } }
+        )
     }
 
     private func fetchFriendsFeed() {
-        if posts.isEmpty { isLoading = true }
-        guard let url = URL(string: "\(BackendConfig.baseURLString)/api/goals/friends-feed/\(username)") else {
-            isLoading = false
-            return
-        }
-
-        var request = URLRequest(url: url)
-        BackendConfig.addApiKey(to: &request)
-
-        URLSession.shared.dataTask(with: request) { data, response, error in
-            if let error = error {
-                AppBanner.report("load the goal feed", error, retry: { self.fetchFriendsFeed() })
-                DispatchQueue.main.async { self.isLoading = false }
-                return
-            }
-
-            guard let data = data else {
-                DispatchQueue.main.async { self.isLoading = false }
-                return
-            }
-
-            do {
-                let decoder = JSONDecoder()
-                decoder.dateDecodingStrategy = .iso8601
-                let decodedPosts = try decoder.decode([FriendPost].self, from: data)
-                DispatchQueue.main.async {
-                    self.posts = decodedPosts
-                    self.isLoading = false
-                }
-            } catch {
-                AppBanner.report("load the goal feed", error, retry: { self.fetchFriendsFeed() })
-                DispatchQueue.main.async { self.isLoading = false }
-            }
-        }.resume()
+        Task { await loadFeed() }
     }
 
-    
+    /// `quiet`: the automatic refresh, which doesn't warn every few seconds when offline
+    private func loadFeed(quiet: Bool = false) async {
+        if posts.isEmpty { isLoading = true }
+        loadsStarted += 1
+        let load = loadsStarted, changesBefore = changes
+        defer { if load >= loadsStarted { isLoading = false } }
+        do {
+            let data = try await SocialAPI.raw("GET", "/api/goals/friends-feed/\(SocialAPI.segment(username))")
+            let fresh = try Self.decoder.decode([FriendPost].self, from: data)
+            // a refresh from before my like/comment/reaction, or older than one already shown: skip it
+            guard load > loadShown, changes == changesBefore else { return }
+            loadShown = load
+            posts = fresh
+        } catch {
+            if !quiet { AppBanner.report("load the goal feed", error, retry: { fetchFriendsFeed() }) }
+        }
+    }
+
     private func deletePost(_ post: FriendPost) {
         guard let url = URL(string: "\(BackendConfig.baseURLString)/api/goals/friends-feed/\(username)/post/\(post.id)") else { return }
         var request = URLRequest(url: url)
@@ -269,43 +295,85 @@ struct FriendsFeedView: View {
         }.resume()
     }
 
+    private var postPath: String { "/api/goals/friends-feed/\(SocialAPI.segment(username))/post" }
+
+    private static let decoder: JSONDecoder = {
+        let d = JSONDecoder()
+        d.dateDecodingStrategy = .iso8601
+        return d
+    }()
+
+    /// the server's copy after a change
+    private func replace(_ updated: FriendPost) {
+        changes += 1
+        if let i = posts.firstIndex(where: { $0.id == updated.id }) { posts[i] = updated }
+    }
+
+    /// a refused change says why; a deleted post leaves the feed
+    private func failed(_ action: String, _ error: Error, _ post: FriendPost) {
+        if let social = error as? SocialError, social.postDeleted {
+            posts.removeAll { $0.id == post.id }
+        }
+        AppBanner.report(action, error)
+    }
+
     private func likePost(_ post: FriendPost) {
-        guard let url = URL(string: "\(BackendConfig.baseURLString)/api/goals/friends-feed/\(username)/post/\(post.id)/like") else { return }
-        var request = URLRequest(url: url)
-        request.httpMethod = "PUT"
-        BackendConfig.addApiKey(to: &request)
-        URLSession.shared.dataTask(with: request) { _, response, error in
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-                AppBanner.report("update your like", error)
-                return
+        // the heart changes right away; the server confirms
+        var liked = post
+        var likers = liked.likedBy ?? []
+        if Reactions.includes(likers, username) { likers.removeAll { $0.lowercased() == username.lowercased() } }
+        else { likers.append(username) }
+        liked.likedBy = likers
+        replace(liked)
+        Task {
+            do {
+                try await SocialAPI.raw("PUT", "\(postPath)/\(post.id)/like")
+                changes += 1
+                await loadFeed(quiet: true)
+            } catch {
+                replace(post)   // back to how it was
+                failed("update your like", error, post)
             }
-            DispatchQueue.main.async { self.fetchFriendsFeed() }
-        }.resume()
+        }
     }
 
-    private func commentOnPost(_ post: FriendPost, _ comment: String) {
-        guard let url = URL(string: "\(BackendConfig.baseURLString)/api/goals/friends-feed/\(username)/post/\(post.id)/comment") else { return }
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        BackendConfig.addApiKey(to: &request)
-        guard let body = try? JSONEncoder().encode(["comment": comment]) else { return }
-        request.httpBody = body
-        URLSession.shared.dataTask(with: request) { _, response, error in
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-                AppBanner.report("post your comment", error) // the comment stays in the box
-                return
-            }
-            DispatchQueue.main.async {
-                self.newComments[post.id] = ""
-                self.fetchFriendsFeed()
-            }
-        }.resume()
+    private func commentOnPost(_ post: FriendPost) async {
+        let text = (newComments[post.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        var body = ["text": text]
+        if let target = replyingTo[post.id] { body["replyTo"] = target.id }
+        sending.insert(post.id)
+        defer { sending.remove(post.id) }
+        do {
+            let updated: FriendPost = try await SocialAPI.send("POST", "\(postPath)/\(post.id)/comments", body: body, decoder: Self.decoder)
+            replace(updated)
+            newComments[post.id] = ""
+            replyingTo[post.id] = nil
+        } catch {
+            failed(body["replyTo"] == nil ? "post your comment" : "send your reply", error, post)   // the text stays in the box
+        }
     }
 
+    private func deleteComment(_ comment: PostComment, on post: FriendPost) async {
+        do {
+            let updated: FriendPost = try await SocialAPI.send("DELETE", "\(postPath)/\(post.id)/comments/\(SocialAPI.segment(comment.id))", decoder: Self.decoder)
+            replace(updated)
+        } catch {
+            failed("delete the comment", error, post)
+        }
+    }
 
-
-    
+    private func reactToComment(_ comment: PostComment, on post: FriendPost, emoji: String, add: Bool) async {
+        let path = "\(postPath)/\(post.id)/comments/\(SocialAPI.segment(comment.id))/reactions"
+        do {
+            let updated: FriendPost = add
+                ? try await SocialAPI.send("POST", path, body: ["emoji": emoji], decoder: Self.decoder)
+                : try await SocialAPI.send("DELETE", path, query: [URLQueryItem(name: "emoji", value: emoji)], decoder: Self.decoder)
+            replace(updated)
+        } catch {
+            failed("update your reaction", error, post)
+        }
+    }
 }
 
 struct FriendPost: Identifiable, Codable {
@@ -318,7 +386,8 @@ struct FriendPost: Identifiable, Codable {
     var audience: [String]? = nil
 
     var likedBy: [String]?
-    var comments: [String]?
+    var comments: [String]?             // "name: text" (older servers send only these)
+    var thread: [PostComment]? = nil    // comments with replies and reactions
 }
 
 /// A weekly goal as shared to the feed (a snapshot from when it was shared)
