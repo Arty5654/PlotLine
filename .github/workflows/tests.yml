@@ -42,6 +42,8 @@ jobs:
           AWS_REGION: us-east-1
         run: |
           chmod +x ./mvnw
+          # the wrapper downloads Maven first; a brief Maven Central hiccup shouldn't fail the PR
+          for attempt in 1 2 3; do ./mvnw -B -q --version && break; echo "Maven download failed (try $attempt), retrying"; sleep 15; done
           set +e
           ./mvnw -B --no-transfer-progress test
           echo "exit_code=$?" >> "$GITHUB_OUTPUT"
