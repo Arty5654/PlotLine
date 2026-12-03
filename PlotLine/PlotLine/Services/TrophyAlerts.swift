@@ -27,7 +27,7 @@ final class TrophyAlerts: ObservableObject {
 
     @Published private(set) var current: Award?
     private var queue: [Award] = []
-    private var window: UIWindow?
+    private var window: PassThroughWindow?
     private var hideTask: Task<Void, Never>?
     private var checkTask: Task<Void, Never>?
 
@@ -112,9 +112,13 @@ final class TrophyAlerts: ObservableObject {
         }
     }
 
+    /// where the card is on screen (the window lets touches anywhere else through)
+    func cardMoved(to frame: CGRect) { window?.cardFrame = frame }
+
     func dismiss() {
         hideTask?.cancel()
         withAnimation(.easeOut(duration: 0.25)) { current = nil }
+        window?.cardFrame = .zero
         Task {
             try? await Task.sleep(for: .milliseconds(350))
             if queue.isEmpty {
@@ -135,7 +139,7 @@ final class TrophyAlerts: ObservableObject {
         let frame = CGRect(x: 0, y: 0, width: scene.screen.bounds.width, height: topInset + 120)
 
         if window == nil || window?.windowScene !== scene {
-            let cardWindow = UIWindow(windowScene: scene)
+            let cardWindow = PassThroughWindow(windowScene: scene)
             cardWindow.windowLevel = .alert + 2 // above the error banner
             cardWindow.backgroundColor = .clear
             let host = UIHostingController(rootView: TrophyAlertView(alerts: self))
@@ -145,6 +149,16 @@ final class TrophyAlerts: ObservableObject {
         }
         window?.frame = frame
         window?.isHidden = false
+    }
+}
+
+/// only the card takes touches; taps on the clear space around it reach the screen underneath
+/// (the window is taller than the card, over the navigation bar and its Back button)
+private final class PassThroughWindow: UIWindow {
+    var cardFrame: CGRect = .zero
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        cardFrame.contains(point) ? super.hitTest(point, with: event) : nil
     }
 }
 
@@ -245,5 +259,6 @@ struct TrophyAlertView: View {
             if value.translation.height < 0 { alerts.dismiss() } // swipe up to dismiss
         })
         .accessibilityElement(children: .combine)
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { alerts.cardMoved(to: $0) }
     }
 }

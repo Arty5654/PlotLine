@@ -106,4 +106,39 @@ class InvestingQuizTest {
     void tickers() {
         assertThat(InvestorFacts.tickers("**VTI - 60%%**\n- **Allocation:** $300\n**BRK.B** - 20% - $40")).containsExactly("VTI", "BRK.B");
     }
+
+    @Test
+    @DisplayName("Portfolio: each allocation is its percentage of the budget's monthly amount, whatever the AI wrote")
+    void fixAllocations() {
+        // the demo: a $100 budget line, and the AI copied the prompt example's amounts ($662 in all)
+        String ai = """
+                **VTI - 40%%**
+                - **Allocation:** $264.80
+                - **Reason:** Broad U.S. stock market exposure.
+
+                **VXUS - 30%**
+                - **Allocation:** $198.60
+                - **Reason:** International.
+                **BND - 20%**
+                - **Allocation:** $1,132.40
+                **QQQ - 10%** - **Allocation:** $66.20 - **Reason:** Tech.
+
+                **Why this mix:** It fits.""";
+        String fixed = InvestingQuiz.fixAllocations(ai, 100);
+        assertThat(fixed).contains("**VTI - 40%%**\n- **Allocation:** $40.00\n- **Reason:** Broad U.S. stock market exposure.\n\n")
+                .contains("**Allocation:** $30.00").contains("**Allocation:** $20.00").contains("**Allocation:** $10.00 - **Reason:** Tech.")
+                .doesNotContain("264.80").doesNotContain("1,132.40").endsWith("**Why this mix:** It fits.");
+
+        // no monthly amount in the budget: left as the AI wrote it
+        assertThat(InvestingQuiz.fixAllocations(ai, 0)).isEqualTo(ai);
+    }
+
+    @Test
+    @DisplayName("Portfolio prompt: the format example uses their own monthly amount, not a made-up one")
+    void promptExampleAmount() {
+        String prompt = InvestingQuiz.prompt(AccountType.BROKERAGE, Map.of("age", "30"), facts(null, 100, -1, 0, List.of()), List.of(), JULY);
+        assertThat(prompt).contains("**VTI - 40%%**\n- **Allocation:** $40.00\n- **Reason:**").doesNotContain("264.80");
+        String none = InvestingQuiz.prompt(AccountType.BROKERAGE, Map.of("age", "30"), facts(null, 0, -1, 0, List.of()), List.of(), JULY);
+        assertThat(none).contains("- **Allocation:** $XXX.XX\n- **Reason:** Broad");
+    }
 }

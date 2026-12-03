@@ -27,6 +27,9 @@ public final class InvestingQuiz {
 
     static String money(double amount) { return "$" + String.format(Locale.US, "%,.0f", amount); }
 
+    /** dollars and cents the way the app parses them (no thousands commas) */
+    static String dollars(double amount) { return String.format(Locale.US, "%.2f", amount); }
+
     private static String get(Map<String, String> a, String key) {
         String v = a.get(key);
         return v == null || v.isBlank() ? null : v.strip();
@@ -230,10 +233,13 @@ public final class InvestingQuiz {
             for (String n : notes) p.append("- ").append(n).append('\n');
         }
 
+        // the example's amount is 40% of their own monthly amount, so the AI has no other number to copy
+        String example = f.monthlyAmount() > 0 ? "$" + dollars(f.monthlyAmount() * 0.40) : "$XXX.XX";
         p.append("""
 
                 IMPORTANT FORMAT REQUIREMENT (the app parses this):
-                Tickers are capital letters only (no dots). Allocations add up to 100 percent and to the monthly amount.
+                Tickers are capital letters only (no dots). Percentages are whole numbers that add up to 100.
+                Each allocation is that percentage of the monthly amount, and the allocations add up to the monthly amount.
                 For each holding, exactly:
 
                 **[TICKER] - [PERCENTAGE]%%**
@@ -242,13 +248,41 @@ public final class InvestingQuiz {
 
                 For example:
                 **VTI - 40%%**
-                - **Allocation:** $264.80
+                """);
+        p.append("- **Allocation:** ").append(example).append('\n');
+        p.append("""
                 - **Reason:** Broad U.S. stock market exposure.
 
                 Do not include full fund names or vary the bullet format. After the holdings, add one short paragraph
                 starting "**Why this mix:**" that ties it to their answers.
                 """);
         return p.toString();
+    }
+
+    private static final java.util.regex.Pattern HOLDING =
+            java.util.regex.Pattern.compile("\\*\\*[A-Z]+\\s*-\\s*(\\d+(?:\\.\\d+)?)%{1,2}\\*\\*");
+    private static final java.util.regex.Pattern ALLOCATION =
+            java.util.regex.Pattern.compile("(\\*\\*Allocation:\\*\\*\\s*)\\$[\\d.,]+");
+
+    /**
+     * Sets each holding's "**Allocation:** $X" to its percentage of the monthly amount, so the dollar amounts always
+     * match the budget (the AI sometimes makes them up). Left as is when there is no monthly amount.
+     */
+    public static String fixAllocations(String response, double monthlyAmount) {
+        if (response == null || monthlyAmount <= 0) return response;
+        String[] lines = response.split("\n", -1);
+        Double percent = null;
+        for (int i = 0; i < lines.length; i++) {
+            java.util.regex.Matcher h = HOLDING.matcher(lines[i]);
+            if (h.find()) percent = Double.parseDouble(h.group(1));
+            java.util.regex.Matcher m = ALLOCATION.matcher(lines[i]);
+            if (percent != null && m.find()) {
+                String amount = "\\$" + dollars(monthlyAmount * percent / 100.0);
+                lines[i] = m.replaceFirst("$1" + amount);
+                percent = null;
+            }
+        }
+        return String.join("\n", lines);
     }
 
     private static void line(StringBuilder p, String label, String value) {

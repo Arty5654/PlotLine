@@ -74,7 +74,9 @@ public class PortfolioController {
             InvestorFacts.Facts facts = investorFacts.load(username, accountType);
             LocalDate today = LocalDate.now();
             List<String> notes = InvestingQuiz.notes(accountType, quizData, facts, today);
-            String response = openAIService.generateResponsePortfolio(InvestingQuiz.prompt(accountType, quizData, facts, notes, today));
+            String response = InvestingQuiz.fixAllocations(
+                    openAIService.generateResponsePortfolio(InvestingQuiz.prompt(accountType, quizData, facts, notes, today)),
+                    facts.monthlyAmount());
 
             // a new portfolio for this account replaces its edits (the app saves the new original next)
             portfolioService.deleteEditedPortfolio(username, accountType);
@@ -192,6 +194,11 @@ public class PortfolioController {
                 if (funds.contains(ticker)) fakeFunds.add(ticker);
             }
             if (!fakeFunds.isEmpty()) return unknownTickers(fakeFunds);
+            // the letter comes from the score, so a 7.0 is always the same grade
+            double score = ratingNode.path("overallScore").asDouble(Double.NaN);
+            if (ratingNode instanceof com.fasterxml.jackson.databind.node.ObjectNode obj && !Double.isNaN(score)) {
+                obj.put("letter", com.plotline.backend.investing.PortfolioGrade.letter(score));
+            }
             return ResponseEntity.ok(ratingNode);
         } catch (Exception e) {
             log.error("ratePortfolio failed", e);

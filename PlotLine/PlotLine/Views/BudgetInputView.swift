@@ -95,7 +95,7 @@ struct BudgetInputView: View {
                         Spacer()
                         Text(totalAllowance > 0 ? "\(Int(progress * 100))%" : "—")
                             .font(.subheadline)
-                            .foregroundColor(progress >= 1 ? PLColor.danger : PLColor.textSecondary)
+                            .foregroundColor(remaining <= -1 ? PLColor.danger : PLColor.textSecondary) // 100% is the goal for every-dollar budgets
                     }
                     HStack {
                         VStack(alignment: .leading) {
@@ -115,9 +115,11 @@ struct BudgetInputView: View {
                         }
                     }
                     ProgressView(value: progress)
-                    let over = remaining < 0
-                    Text(over
-                         ? "Over by $\(abs(remaining), specifier: "%.2f")"
+                    // within a dollar of take-home: every dollar is planned (lines are whole dollars, pay has cents)
+                    let fullyPlanned = totalAllowance > 0 && abs(remaining) < 1
+                    let over = remaining < 0 && !fullyPlanned
+                    Text(fullyPlanned ? "Every dollar planned"
+                         : over ? "Over by $\(abs(remaining), specifier: "%.2f")"
                          : "Left: $\(remaining, specifier: "%.2f")")
                         .font(.subheadline)
                         .foregroundColor(over ? PLColor.danger : PLColor.success)

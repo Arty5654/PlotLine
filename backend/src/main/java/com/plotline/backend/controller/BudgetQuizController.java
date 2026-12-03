@@ -341,7 +341,8 @@ public class BudgetQuizController {
             // "every dollar assigned": whatever is left goes to Savings
             if (style.assignsEverything()) {
                 double total = monthly.values().stream().mapToDouble(Double::doubleValue).sum();
-                if (monthlyNet - total >= 1) monthly.merge("Savings", (double) Math.round(monthlyNet - total), Double::sum);
+                // whole dollars, rounded down: rounding up put budgets a few cents over take-home ($4,591 of $4,590.69)
+                if (monthlyNet - total >= 1) monthly.merge("Savings", Math.floor(monthlyNet - total), Double::sum);
             }
             // Savings split into the emergency fund and goals from the Plan tab
             SavingsSplit.apply(monthly, why, details.savings(), lockedLines, budgetFiles.monthly(username));
