@@ -118,6 +118,7 @@ final class TrophyAlerts: ObservableObject {
     func dismiss() {
         hideTask?.cancel()
         withAnimation(.easeOut(duration: 0.25)) { current = nil }
+        window?.cardFrame = .zero
         Task {
             try? await Task.sleep(for: .milliseconds(350))
             if queue.isEmpty {
@@ -258,15 +259,6 @@ struct TrophyAlertView: View {
             if value.translation.height < 0 { alerts.dismiss() } // swipe up to dismiss
         })
         .accessibilityElement(children: .combine)
-        .background(GeometryReader { geo in
-            Color.clear.preference(key: CardFrameKey.self, value: geo.frame(in: .global))
-        })
-        .onPreferenceChange(CardFrameKey.self) { frame in alerts.cardMoved(to: frame) }
-        .onDisappear { alerts.cardMoved(to: .zero) }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { alerts.cardMoved(to: $0) }
     }
-}
-
-private struct CardFrameKey: PreferenceKey {
-    static let defaultValue: CGRect = .zero
-    static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = nextValue() }
 }
