@@ -88,6 +88,7 @@ struct BudgetSection: View {
                 Text("Track spending trends and manage your tools.")
                     .font(.subheadline).foregroundColor(PLColor.textSecondary)
             }
+            .frame(maxWidth: .infinity, alignment: .leading) // as wide as the cards below it
             .plCard()
 
             if hasQuiz == false {
