@@ -56,7 +56,7 @@ class RateLimitWiringTest {
     }
 
     @Test
-    @DisplayName("Signed-in user: 50 AI requests a day, the 51st gets 429")
+    @DisplayName("Signed-in user: 20 AI requests a day, the 21st gets 429")
     void aiCapInRealApp() throws Exception {
         when(openAIService.ratePortfolio(anyString(), anyString(), org.mockito.ArgumentMatchers.anyList())).thenReturn("{\"score\": 7}");
         String body = objectMapper.writeValueAsString(Map.of("username", "ailimit", "email", "ailimit@example.com",
@@ -70,12 +70,12 @@ class RateLimitWiringTest {
         String rate = objectMapper.writeValueAsString(Map.of("username", "ailimit", "portfolio", "VTI: 100%", "account", "BROKERAGE"));
         int ok = 0;
         int last = 0;
-        for (int i = 0; i < 51; i++) {
+        for (int i = 0; i < 21; i++) {
             last = mockMvc.perform(withKey(post("/api/llm/portfolio/rate")).header("Authorization", "Bearer " + token)
                     .contentType(MediaType.APPLICATION_JSON).content(rate)).andReturn().getResponse().getStatus();
             if (last == 200) ok++;
         }
-        assertThat(ok).isEqualTo(50);
+        assertThat(ok).isEqualTo(20);
         assertThat(last).isEqualTo(429);
     }
 

@@ -22,7 +22,7 @@ import com.plotline.backend.membership.MembershipService.SyncResult;
 import com.plotline.backend.security.CurrentUser;
 
 /**
- * Membership: the first 1,000 accounts are free forever; everyone else subscribes through the
+ * Membership: the first 100 accounts are free forever; everyone else subscribes through the
  * App Store (one free trial per Apple ID, then monthly). The app sends each purchase here, and
  * Apple's server notifications keep renewals, cancellations and refunds up to date.
  */

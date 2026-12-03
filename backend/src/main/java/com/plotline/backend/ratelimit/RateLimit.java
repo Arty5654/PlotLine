@@ -28,7 +28,7 @@ public enum RateLimit {
     CHANGE_PASSWORD_PER_USERNAME(window(5, Duration.ofMinutes(15))),
 
     // AI features cost OpenAI money per call
-    AI_PER_USER(window(50, Duration.ofDays(1))),
+    AI_PER_USER(window(20, Duration.ofDays(1))),
 
     // every request from a signed-in user (the app opening a page makes several at once)
     API_PER_USER(window(300, Duration.ofMinutes(1)), window(5_000, Duration.ofHours(1))),

@@ -21,7 +21,7 @@ import com.plotline.backend.service.AuthService;
 import static com.plotline.backend.util.UsernameUtils.normalize;
 
 /**
- * Who can use PlotLine: the first 1,000 accounts free forever; everyone else gets a free week
+ * Who can use PlotLine: the first 100 accounts free forever; everyone else gets a free week
  * from sign-up (no payment needed), then needs an active App Store subscription (which starts
  * with Apple's free month). Each App Store subscription unlocks one PlotLine account.
  * Stored in Postgres: memberships, and app_store_subscriptions for which account uses each
@@ -53,7 +53,7 @@ public class MembershipService {
             .build();
 
     public MembershipService(JdbcTemplate jdbc, AuthService authService,
-                             @Value("${plotline.membership.lifetime-accounts:1000}") int lifetimeAccounts,
+                             @Value("${plotline.membership.lifetime-accounts:100}") int lifetimeAccounts,
                              @Value("${plotline.membership.free-days:7}") int freeDays) {
         this.jdbc = jdbc;
         this.authService = authService;
@@ -67,7 +67,7 @@ public class MembershipService {
 
     /**
      * The stored membership. The first time (or for old files), decides between lifetime (one of
-     * the first 1,000 accounts) and the free week, which counts from when the account was created.
+     * the first 100 accounts) and the free week, which counts from when the account was created.
      */
     public Membership membership(String username) {
         String user = normalize(username);

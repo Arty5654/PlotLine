@@ -2,7 +2,7 @@ import Foundation
 
 /// The server's answer to "can this account use PlotLine?"
 struct MembershipStatus: Codable, Equatable {
-    /// "lifetime" (first 1,000 accounts), "free-week" (first week after sign-up, no payment),
+    /// "lifetime" (first 100 accounts), "free-week" (first week after sign-up, no payment),
     /// "trial" (the App Store's free month), "monthly", or "none"
     let plan: String
     let active: Bool

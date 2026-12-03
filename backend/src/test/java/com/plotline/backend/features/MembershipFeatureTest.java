@@ -31,7 +31,7 @@ import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 /**
- * Membership with the paywall ON. Nobody here is one of the first 1,000 accounts
+ * Membership with the paywall ON. Nobody here is one of the first 100 accounts
  * (lifetime-accounts=0) and the free week is turned off (free-days=0; it has its own tests in
  * MembershipServiceTest), so new accounts start locked. Apple's signature check is faked: each
  * "signed" string the app sends maps to a transaction the test builds.

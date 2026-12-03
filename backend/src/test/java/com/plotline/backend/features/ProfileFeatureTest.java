@@ -133,7 +133,7 @@ class ProfileFeatureTest extends FeatureTestBase {
     void membership() throws Exception {
         User me = newUser();
         String plan = ok(getAs(me, "/api/payments/status/{u}", me.name())).get("plan").asText();
-        assertThat(plan).isIn("lifetime", "none"); // the first 1,000 accounts are free forever
+        assertThat(plan).isIn("lifetime", "free-week", "none"); // the first 100 accounts are free forever, later ones get a free week
 
         // the old server-side trial endpoints could be called again and again for a fresh 30 days
         call(postJson(me, "/api/payments/claim", Map.of("username", me.name())), 404);

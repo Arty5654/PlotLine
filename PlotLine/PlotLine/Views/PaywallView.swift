@@ -107,7 +107,7 @@ struct PaywallView: View {
 
     private var subtitle: String {
         if let status = membership.status, status.plan != "none" { return status.summary }
-        return "PlotLine is a membership app. Subscribe to use everything."
+        return "Your money, meals and goals, planned in one place."
     }
 
     private var priceTerms: String {

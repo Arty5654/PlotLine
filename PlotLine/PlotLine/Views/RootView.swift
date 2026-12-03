@@ -23,7 +23,7 @@ struct RootView: View {
             TermsAcceptanceView()
                 .environmentObject(session)
         } else if session.isLoggedIn && session.needVerification != true {
-            // PlotLine is subscription-only (the first 1,000 accounts are free forever)
+            // PlotLine is subscription-only (the first 100 accounts are free forever)
             switch membership.access {
             case .unlocked:
                 ContentView()

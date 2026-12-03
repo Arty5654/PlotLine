@@ -141,14 +141,14 @@ class RateLimitFiltersTest {
     }
 
     @Test
-    @DisplayName("AI features: 50 per user per day; other users and non-AI requests aren't affected")
+    @DisplayName("AI features: 20 per user per day; other users and non-AI requests aren't affected")
     void aiCap() throws Exception {
         int ok = 0;
-        for (int i = 0; i < 55; i++) {
+        for (int i = 0; i < 25; i++) {
             String path = i % 2 == 0 ? "/api/llm/portfolio" : "/api/costs/upload-receipt";
             if (mockMvc.perform(post(path).requestAttr(CurrentUser.ATTRIBUTE, "alex")).andReturn().getResponse().getStatus() == 200) ok++;
         }
-        assertThat(ok).isEqualTo(50);
+        assertThat(ok).isEqualTo(20);
 
         MvcResult blocked = mockMvc.perform(post("/api/llm/portfolio").requestAttr(CurrentUser.ATTRIBUTE, "alex")).andReturn();
         assertThat(blocked.getResponse().getStatus()).isEqualTo(429);

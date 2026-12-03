@@ -6,7 +6,7 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 /**
  * A user's membership, stored at users/{username}/subscription.json.
  *
- * plan: "lifetime" (the first 1,000 accounts, free forever), "free-week" (every new account's
+ * plan: "lifetime" (the first 100 accounts, free forever), "free-week" (every new account's
  * first week, no payment needed), "trial" (the App Store's free month, once they subscribe),
  * "monthly" (paid), or "none" (no membership). Everything but lifetime and none unlocks the app
  * until {@code expiresAt}. Files from the old server-side trial ("grace", "needs-trial", ...) are

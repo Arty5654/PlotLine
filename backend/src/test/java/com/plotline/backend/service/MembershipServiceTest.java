@@ -37,7 +37,7 @@ class MembershipServiceTest {
     }
 
     @Test
-    @DisplayName("The first accounts (1,000 in the real app) get lifetime; later ones start with the free week")
+    @DisplayName("The first accounts (100 in the real app) get lifetime; later ones start with the free week")
     void earlyAccountsGetLifetime() {
         signUp("first");
         signUp("second");

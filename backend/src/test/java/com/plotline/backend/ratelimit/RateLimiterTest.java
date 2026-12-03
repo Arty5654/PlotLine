@@ -63,9 +63,9 @@ class RateLimiterTest {
     }
 
     @Test
-    @DisplayName("AI features: 50 per user per day")
+    @DisplayName("AI features: 20 per user per day")
     void aiDailyCap() {
-        assertThat(allowedInARow(RateLimit.AI_PER_USER, "alex", 60)).isEqualTo(50);
+        assertThat(allowedInARow(RateLimit.AI_PER_USER, "alex", 30)).isEqualTo(20);
         RateLimiter.Decision refused = limiter.tryConsume(RateLimit.AI_PER_USER, "alex");
         assertThat(refused.retryAfterSeconds()).isGreaterThan(60 * 60L);
 

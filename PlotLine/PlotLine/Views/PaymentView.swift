@@ -36,7 +36,7 @@ struct PaymentView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("PlotLine Plus")
                 .font(.title2).bold()
-            Text("A free week when you join, then your first month free when you subscribe. The first 1,000 accounts are free forever.")
+            Text("A free week when you join, then your first month free when you subscribe. The first 100 accounts are free forever.")
                 .font(.subheadline)
                 .foregroundColor(.secondary)
         }
