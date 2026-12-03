@@ -62,9 +62,11 @@ public class FoodSearchService {
 
     /**
      * USDA's own order is weak ("rice" starts with "Dirty rice"), so: foods with every word you typed
-     * first; among those, ones whose first word is what you typed ("Rice, white, ..." for "rice", not
-     * "Dirty rice"), then
-     * fewer extra words (plain foods before mixed dishes); USDA's order breaks ties.
+     * first, always ahead of foods with only some of them ("Fish, salmon, baked or broiled" for "salmon baked",
+     * before "Salmon salad" or "Baked beans"); among those, ones whose first word is what you typed
+     * ("Rice, white, ..." for "rice", not "Dirty rice"), then fewer extra words (plain foods before mixed
+     * dishes); USDA's order breaks ties. USDA files some foods under a group ("Fish, salmon, raw"): there the
+     * food is the second part.
      */
     List<Map<String, Object>> rankGeneric(String query, JsonNode foods) {
         Set<String> wanted = UsdaFoods.tokens(UsdaFoods.cleanQuery(query));
@@ -83,13 +85,18 @@ public class FoodSearchService {
             double overlap = UsdaFoods.overlap(wanted, words);
             if (overlap < 0.5) continue;
             // USDA names generic foods "Beef, ground, ..." / "Rice, white, ...": the food comes first
-            Set<String> firstWord = UsdaFoods.tokens(description.split("[ ,]")[0]);
-            boolean startsWithIt = !firstWord.isEmpty() && wanted.containsAll(firstWord);
-            // ...and best of all, the food itself before any detail ("Rice, white, cooked" for "rice",
-            // not "Rice dressing"; "Chicken breast, grilled" for "chicken breast")
-            boolean exactHead = UsdaFoods.tokens(description.split(",")[0]).equals(wanted);
-            long extra = words.stream().filter(w -> !wanted.contains(w)).count();
-            double score = overlap * 10 + (startsWithIt ? 5 : 0) + (exactHead ? 4 : 0)
+            // (for a food filed under a group, either the group or the food counts: "fish" or "salmon")
+            boolean startsWithIt = false, exactHead = false;
+            for (String head : List.of(description.split(",")[0].strip(), head(description))) {
+                Set<String> firstWord = UsdaFoods.tokens(head.split(" ")[0]);
+                startsWithIt |= !firstWord.isEmpty() && wanted.containsAll(firstWord);
+                // ...and best of all, the food itself before any detail ("Rice, white, cooked" for "rice",
+                // not "Rice dressing"; "Chicken breast, grilled" for "chicken breast")
+                exactHead |= UsdaFoods.tokens(head).equals(wanted);
+            }
+            long extra = words.stream().filter(w -> !wanted.contains(w) && !GROUPS.contains(w)).count();
+            // every word you typed is worth more than all the bonuses together
+            double score = overlap * 20 + (startsWithIt ? 5 : 0) + (exactHead ? 4 : 0)
                     - Math.min(extra, 10) * 0.3 - rank * 0.01;
 
             scored.add(new Scored(generic(food, description, per100), score));
@@ -99,6 +106,20 @@ public class FoodSearchService {
                 .limit(GENERIC_RESULTS)
                 .map(Scored::food)
                 .toList();
+    }
+
+    /** groups USDA files foods under, ahead of the food itself ("Fish, salmon, raw", "Nuts, almonds") */
+    static final Set<String> GROUPS = Set.of("fish", "nut", "seed", "cereal", "beverage", "snack", "candie",
+            "spice", "crustacean", "mollusk", "babyfood");
+
+    /** the food's name: "Rice" in "Rice, white, cooked"; "salmon" in "Fish, salmon, raw" */
+    static String head(String description) {
+        String[] parts = description.split(",");
+        String first = parts[0].strip();
+        if (parts.length > 1 && GROUPS.containsAll(UsdaFoods.tokens(first)) && !UsdaFoods.tokens(first).isEmpty()) {
+            return parts[1].strip();
+        }
+        return first;
     }
 
     private static Map<String, Object> generic(JsonNode food, String description, Nutrition per100) {

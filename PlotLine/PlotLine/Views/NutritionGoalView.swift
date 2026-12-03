@@ -387,7 +387,7 @@ struct NutritionGoalView: View {
 
     private func quizResultSheet(_ data: QuizData) -> some View {
         let cal = data.targetCalories
-        let macros = NutritionGoals.macrosFrom(calories: cal, weightGoal: data.weightGoal)
+        let macros = NutritionGoals.macrosFrom(calories: cal, weightLbs: data.weightLbs, weightGoal: data.weightGoal)
 
         return NavigationStack {
             VStack(spacing: 24) {

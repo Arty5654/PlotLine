@@ -173,20 +173,21 @@ struct NutritionGoals: Codable {
         case quiz
     }
 
-    /// Compute macro goals from a calorie target and weight goal
-    static func macrosFrom(calories: Double, weightGoal: QuizData.WeightGoal) -> (protein: Double, carbs: Double, fat: Double) {
-        let splits: (p: Double, c: Double, f: Double) = {
+    /// Macro goals for a calorie target. Protein comes from body weight (about 0.9 g per lb when losing, so
+    /// muscle is kept in a deficit; 0.7 maintaining; 0.8 gaining), fat is a share of calories, and carbs are the rest.
+    static func macrosFrom(calories: Double, weightLbs: Double, weightGoal: QuizData.WeightGoal) -> (protein: Double, carbs: Double, fat: Double) {
+        let (proteinPerLb, fatShare): (Double, Double) = {
             switch weightGoal {
-            case .lose:     return (0.30, 0.40, 0.30)
-            case .maintain: return (0.30, 0.40, 0.30)
-            case .gain:     return (0.30, 0.45, 0.25)
+            case .lose:     return (0.9, 0.30)
+            case .maintain: return (0.7, 0.30)
+            case .gain:     return (0.8, 0.25)
             }
         }()
-        return (
-            protein: (calories * splits.p) / 4.0,
-            carbs:   (calories * splits.c) / 4.0,
-            fat:     (calories * splits.f) / 9.0
-        )
+        // never more than 40% of calories from protein (a very heavy person on a small target)
+        let protein = min(weightLbs * proteinPerLb, calories * 0.40 / 4.0)
+        let fat = calories * fatShare / 9.0
+        let carbs = max(0, calories - protein * 4.0 - fat * 9.0) / 4.0
+        return (protein: protein, carbs: carbs, fat: fat)
     }
 }
 

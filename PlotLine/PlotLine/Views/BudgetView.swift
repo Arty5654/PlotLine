@@ -391,13 +391,21 @@ struct SpendingTrendChartView: View {
         }
     }
 
+    /// a month's budget for spending (savings and investing lines left out), per week or per month
     private func fetchBudgetTarget() async throws -> Double {
-        // First try take-home monthly (matches budget summary on costs page)
-        if let takeHome = try? await fetchTakeHomeMonthly(), takeHome > 0 {
-            return chartType == "Weekly" ? takeHome / 4.0 : takeHome
-        }
+        let monthly = await fetchMonthlySpendingBudget()
+        return chartType == "Weekly" ? monthly * 12.0 / 52.0 : monthly
+    }
 
-        // Fallback: sum of per-category budgets
+    private func fetchMonthlySpendingBudget() async -> Double {
+        // The budget's spending lines (same as the Plan's "budgeted spending")
+        if let fromBudget = await fetchBudgetLinesTotal(), fromBudget > 0 { return fromBudget }
+        // No budget lines yet: fall back to take-home
+        if let takeHome = try? await fetchTakeHomeMonthly(), takeHome > 0 { return takeHome }
+        return 0
+    }
+
+    private func fetchBudgetLinesTotal() async -> Double? {
         let candidates = [
             "\(BackendConfig.baseURLString)/api/budget/\(username)/monthly",
             "\(BackendConfig.baseURLString)/api/budget/\(username.lowercased())/monthly"
@@ -426,14 +434,12 @@ struct SpendingTrendChartView: View {
                     }
                 }
 
-                if monthlyTotal > 0 {
-                    return chartType == "Weekly" ? monthlyTotal / 4.0 : monthlyTotal
-                }
+                if monthlyTotal > 0 { return monthlyTotal }
             } catch {
                 continue
             }
         }
-        return 0
+        return nil
     }
 
     private func fetchTakeHomeMonthly() async throws -> Double {
@@ -455,6 +461,7 @@ struct SpendingTrendChartView: View {
 
     private func isExcludedKey(_ key: String) -> Bool {
         Self.chartExclusions.contains(key) || key.lowercased().contains("401k") || key.lowercased().contains("401(k)")
+            || Plan.isSaving(key)
     }
 
     private func last8Weeks() async throws -> [TrendPoint] {
@@ -526,7 +533,7 @@ struct SpendingTrendChartView: View {
         var total = 0.0
         for (dayKey, categories) in allDays {
             guard weekDayKeys.contains(dayKey) else { continue }
-            for (cat, amt) in categories where !Self.chartExclusions.contains(cat) {
+            for (cat, amt) in categories where !isExcludedKey(cat) {
                 total += amt
             }
         }
@@ -542,7 +549,7 @@ struct SpendingTrendChartView: View {
         let (data, _) = try await URLSession.shared.data(for: request)
         let resp = try JSONDecoder().decode(PeriodFile.self, from: data)
         let total = resp.totals?
-            .filter { !Self.chartExclusions.contains($0.key) }
+            .filter { !isExcludedKey($0.key) }
             .values.reduce(0, +) ?? 0
         // place at end-of-month for spacing
         let comps = DateComponents(year: Calendar.current.component(.year, from: date),

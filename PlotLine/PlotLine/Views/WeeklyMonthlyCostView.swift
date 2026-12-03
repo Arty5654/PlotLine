@@ -56,8 +56,10 @@ struct WeeklyMonthlyCostView: View {
     @State private var monthlyTotals: [String: Double] = [:]
 
     // Totals (always monthly)
+    /// the budget for spending: the budget's lines minus savings and investing (take-home only when there are no lines)
     private var budgetTotal: Double {
-        takeHomeMonthly > 0 ? takeHomeMonthly : budgetLimits.values.reduce(0, +)
+        let spending = Plan.monthlySpending(budget: budgetLimits)
+        return spending > 0 ? spending : takeHomeMonthly
     }
     private var fixedCostTotal: Double {
         fixedCosts.reduce(0) { $0 + $1.amount }
@@ -66,7 +68,7 @@ struct WeeklyMonthlyCostView: View {
         // Always use month totals for budget summary, regardless of daily/monthly view mode
         // Fixed costs are already included in monthlyTotals (merged on backend)
         let fromTotals = monthlyTotals
-            .filter { !trackerExclusions.contains($0.key) }
+            .filter { !trackerExclusions.contains($0.key) && !Plan.isSaving($0.key) }
             .values
             .reduce(0, +)
         return fromTotals
