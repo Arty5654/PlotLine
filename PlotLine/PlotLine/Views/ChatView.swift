@@ -7,8 +7,17 @@ struct ChatView: View {
     @State private var replyingTo: ChatMessage?
     @State private var whoReacted: ChatMessage?
     @State private var deleting: ChatMessage?
+    /// whether the list is scrolled to (or near) the newest message
+    @State private var atBottom = true
 
     private let allEmojis = ReactionEmojis.all
+
+    /// what changes the newest message's height: its reaction emojis and its comment count
+    private var newestMessageShape: String {
+        guard let newest = vm.messages.first else { return "" }
+        let emojis = newest.reactions.filter { $0.value > 0 }.keys.sorted().joined()
+        return "\(newest.id)|\(emojis)|\(newest.thread.count)"
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -34,6 +43,19 @@ struct ChatView: View {
                     .padding(.vertical, 4)
                 }
                 .scrollDismissesKeyboard(.interactively)
+                .onScrollGeometryChange(for: Bool.self) { geo in
+                    geo.contentOffset.y + geo.containerSize.height >= geo.contentSize.height - 60
+                } action: { _, isAtBottom in
+                    atBottom = isAtBottom
+                }
+                // the newest message grows when it gets a reaction or comment: if you were at the
+                // bottom, follow it so its buttons don't end up behind the text box
+                .onChange(of: newestMessageShape) {
+                    guard atBottom, let newest = vm.messages.first else { return }
+                    withAnimation(.easeOut(duration: 0.2)) {
+                        proxy.scrollTo(newest.id, anchor: .bottom)
+                    }
+                }
                 .onChange(of: vm.messages.count) {
                     if let newest = vm.messages.first {
                         withAnimation(.easeOut(duration: 0.2)) {

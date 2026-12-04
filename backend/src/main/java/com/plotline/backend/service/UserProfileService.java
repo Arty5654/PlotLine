@@ -66,11 +66,11 @@ public class UserProfileService {
   //budget and stocks
 
     // TODO
-    new Trophy("weekly-budget-met", "Weekly Budgetor", "Under weekly budget limit!", 
+    new Trophy("weekly-budget-met", "Weekly Budgeter", "Under weekly budget limit!", 
     0, 0, new int[]{4, 10, 26, 52}, ZonedDateTime.now(ZoneOffset.UTC).format(formatter)),
 
     // TODO
-    new Trophy("monthly-budget-met", "Monthly Budgetor", "Under monthly budget limit!", 
+    new Trophy("monthly-budget-met", "Monthly Budgeter", "Under monthly budget limit!", 
     0, 0, new int[]{1, 3, 6, 12}, ZonedDateTime.now(ZoneOffset.UTC).format(formatter)),
 
     new Trophy("budget-pacer", "Budget Pacer", "Kept spending at least 5% under budget for the month!", 
@@ -282,6 +282,11 @@ public class UserProfileService {
       for (Trophy trophy : trophies) {
         if ("subcription-spender".equals(trophy.getId())) {
           trophy.setId("subscription-spender");
+          changed = true;
+        }
+        // these were spelled "Budgetor" until Dec 2026, and each account keeps its own copy of the name
+        if (trophy.getName() != null && trophy.getName().endsWith(" Budgetor")) {
+          trophy.setName(trophy.getName().replace(" Budgetor", " Budgeter"));
           changed = true;
         }
       }

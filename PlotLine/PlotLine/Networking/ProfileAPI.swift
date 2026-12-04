@@ -11,7 +11,7 @@ import SwiftUI
 struct ProfileAPI {
     static let baseURL = "\(BackendConfig.baseURLString)"
 
-    static func saveProfile(username: String, name: String, birthday: String, city: String) async throws {
+    static func saveProfile(username: String, name: String, birthday: String?, city: String) async throws {
 
         guard let url = URL(string: "\(baseURL)/profile/save-user") else {
             throw URLError(.badURL)

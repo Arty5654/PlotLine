@@ -32,12 +32,6 @@ struct WeeklyGoalsView: View {
 
     @Environment(\.colorScheme) var colorScheme
 
-    // The savings goal ("Save for Weekly Expenses") is built on the phone from the budget and is
-    // never saved on the server. Deleting it hides it for this account; "+" › Show Savings Goal brings it back.
-    @State private var savingsSummary: FinancialSummary?
-    @State private var isSavingsGoalHidden = false
-    private var savingsGoalHiddenKey: String { "savingsGoalHidden.\(username.lowercased())" }
-
     private enum Editor: Identifiable {
         case new
         case edit(TaskItem)
@@ -72,15 +66,8 @@ struct WeeklyGoalsView: View {
             .sorted { $0.priority.sortIndex < $1.priority.sortIndex }
     }
 
-    private var showsSavingsGoal: Bool { !isSavingsGoalHidden && selectedPriorityFilter == nil }
-
     var body: some View {
         List {
-            if showsSavingsGoal {
-                Section { savingsRow }
-                    .listRowBackground(PLColor.surface)
-            }
-
             Section {
                 if filteredTasks.isEmpty {
                     emptyRow
@@ -127,8 +114,6 @@ struct WeeklyGoalsView: View {
             Button("Delete All", role: .destructive, action: resetGoals)
         }
         .onAppear {
-            isSavingsGoalHidden = UserDefaults.standard.bool(forKey: savingsGoalHiddenKey)
-            loadSavingsSummary()
             openRequestedGoal()
         }
         // a tapped reminder: open that goal once it's loaded
@@ -181,20 +166,9 @@ struct WeeklyGoalsView: View {
         .accessibilityLabel("Filter by priority")
     }
 
-    @ViewBuilder
     private var addButton: some View {
-        if isSavingsGoalHidden {
-            Menu {
-                Button { editor = .new } label: { Label("New Goal", systemImage: "plus") }
-                Button(action: showSavingsGoal) { Label("Show Savings Goal", systemImage: "dollarsign.circle") }
-            } label: {
-                Image(systemName: "plus")
-            }
-            .accessibilityLabel("Add")
-        } else {
-            Button { editor = .new } label: { Image(systemName: "plus") }
-                .accessibilityLabel("New goal")
-        }
+        Button { editor = .new } label: { Image(systemName: "plus") }
+            .accessibilityLabel("New goal")
     }
 
     // MARK: - Rows
@@ -290,36 +264,6 @@ struct WeeklyGoalsView: View {
             : date.formatted(date: .abbreviated, time: .omitted)
     }
 
-    private var savingsRow: some View {
-        let budget = savingsSummary?.totalBudget ?? 0
-        let costs = savingsSummary?.totalCosts ?? 0
-        let progress = budget > 0 ? min(costs / budget, 1.0) : 0.0
-        return HStack(spacing: PLSpacing.md) {
-            Image(systemName: "dollarsign.circle.fill")
-                .foregroundColor(PLColor.success)
-                .font(.subheadline)
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Save for Weekly Expenses")
-                    .font(.headline)
-                    .foregroundColor(PLColor.textPrimary)
-                ProgressView(value: progress)
-                    .tint(PLColor.success)
-                Text(budget > 0
-                     ? String(format: "%.0f%% of budget used · $%.2f of $%.2f", progress * 100, costs, budget)
-                     : "Set a weekly budget to track this.")
-                    .font(.caption)
-                    .foregroundColor(PLColor.textSecondary)
-            }
-        }
-        .padding(.vertical, 4)
-        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-            Button(role: .destructive, action: hideSavingsGoal) { Label("Delete", systemImage: "trash") }
-        }
-        .contextMenu {
-            Button(role: .destructive, action: hideSavingsGoal) { Label("Delete", systemImage: "trash") }
-        }
-    }
-
     // MARK: - Saving goals
 
     /// widgets and the phone's reminders follow every change
@@ -409,7 +353,10 @@ struct WeeklyGoalsView: View {
                 AppBanner.report("reset your goals", error, retry: { resetGoals() })
                 return
             }
-            for task in tasks { updateLinkedStep(of: task) { $0.weeklyGoalId = nil } }
+            for task in tasks {
+                updateLinkedStep(of: task) { $0.weeklyGoalId = nil }
+                calendarVM.deleteEventByType(Self.calendarType(for: task)) // like deleting one goal
+            }
             tasks.removeAll()
             goalsChanged()
         }
@@ -456,33 +403,6 @@ struct WeeklyGoalsView: View {
     private func detectGroceryKeywords(in text: String) -> Bool {
         let lower = text.lowercased()
         return groceryKeywords.contains { lower.contains($0) }
-    }
-
-    // MARK: - Savings goal
-
-    private func showSavingsGoal() {
-        isSavingsGoalHidden = false
-        UserDefaults.standard.removeObject(forKey: savingsGoalHiddenKey)
-        loadSavingsSummary()
-    }
-
-    private func hideSavingsGoal() {
-        isSavingsGoalHidden = true
-        UserDefaults.standard.set(true, forKey: savingsGoalHiddenKey)
-    }
-
-    private func loadSavingsSummary() {
-        guard username != "Guest",
-              let url = URL(string: "\(BackendConfig.baseURLString)/api/goals/\(username)/financial-data") else { return }
-        var request = URLRequest(url: url)
-        BackendConfig.addApiKey(to: &request)
-        URLSession.shared.dataTask(with: request) { data, _, error in
-            guard error == nil, let data,
-                  let summary = try? JSONDecoder().decode(FinancialSummary.self, from: data) else { return }
-            WidgetDataWriter.writeFinancial(period: "weekly", totalSpent: summary.totalCosts, totalBudget: summary.totalBudget)
-            WidgetDataWriter.reloadWidgets()
-            DispatchQueue.main.async { savingsSummary = summary }
-        }.resume()
     }
 
     // MARK: - Grocery list from a goal

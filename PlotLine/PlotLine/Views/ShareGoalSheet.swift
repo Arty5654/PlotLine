@@ -98,7 +98,7 @@ struct ShareGoalSheet: View {
                         dismiss()
                         // the Friends page opens from the home screen once this sheet has closed
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-                            NotificationCenter.default.post(name: .plotlineDeepLink, object: nil, userInfo: ["destination": "friends"])
+                            NotificationCenter.default.post(name: .plotlineDeepLink, object: nil, userInfo: ["destination": "friends", "tab": "add"])
                         }
                     } label: {
                         Label("Find Friends", systemImage: "person.badge.plus")

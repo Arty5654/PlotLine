@@ -81,6 +81,7 @@ public class WeeklyGoalsController {
   public ResponseEntity<String> resetGoals(@PathVariable String username) throws IOException {
     boolean success = weeklyGoalsService.resetGoalsInS3(username);
     if (success) {
+      longTermGoalsService.dropWeeklyLinksExcept(username, java.util.Set.of()); // their steps aren't weekly anymore
       return ResponseEntity.ok("All goals have been reset!");
     } else {
       return ResponseEntity.status(500).body("Failed to reset goals.");
@@ -130,6 +131,9 @@ public class WeeklyGoalsController {
 
   @GetMapping("/{username}/long-term")
   public Map<String, Object> getLongTermGoals(@PathVariable String username) {
+    // a step still marked weekly after its weekly goal is gone (e.g. reset by an older server) is unlinked
+    java.util.Set<Integer> liveWeekly = weeklyGoalsService.goalIds(username);
+    if (liveWeekly != null) longTermGoalsService.dropWeeklyLinksExcept(username, liveWeekly);
     return longTermGoalsService.getLongTermGoals(username);
   }
 

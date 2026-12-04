@@ -143,6 +143,29 @@ class GoalsFeatureTest extends FeatureTestBase {
         assertThat(step(me, goalId, stepId).get("completed").asBoolean()).isFalse(); // the step itself stays
     }
 
+    @Test
+    @DisplayName("Reset Weekly Goals unlinks their steps, and a step linked to a weekly goal that's gone is unlinked")
+    void weeklyLinksDontOutliveTheirWeeklyGoal() throws Exception {
+        User me = newUser();
+        UUID goalId = UUID.randomUUID();
+        UUID stepId = UUID.randomUUID();
+        ok(postJson(me, "/api/goals/" + me.name() + "/long-term", Map.of("id", goalId.toString(), "title", "Half marathon",
+                "steps", List.of(Map.of("id", stepId.toString(), "name", "Run 3 times a week", "isCompleted", false)))));
+        Map<String, Object> weekly = new java.util.HashMap<>(task(77, "Run 3 times a week"));
+        weekly.put("longTermGoalId", goalId.toString());
+        weekly.put("longTermStepId", stepId.toString());
+        ok(postJson(me, "/api/goals/" + me.name(), weekly));
+        assertThat(step(me, goalId, stepId).get("weeklyGoalId").asInt()).isEqualTo(77);
+
+        ok(deleteAs(me, "/api/goals/{u}/reset", me.name()));
+        assertThat(step(me, goalId, stepId).get("weeklyGoalId").isNull()).isTrue();
+
+        // a link left behind (e.g. an edit saved from a screen that hadn't seen the delete)
+        ok(putJson(me, "/api/goals/" + me.name() + "/long-term/" + goalId, Map.of("id", goalId.toString(), "title", "Half marathon",
+                "steps", List.of(Map.of("id", stepId.toString(), "name", "Run 3 times a week", "isCompleted", false, "weeklyGoalId", 999)))));
+        assertThat(step(me, goalId, stepId).get("weeklyGoalId").isNull()).isTrue();
+    }
+
     private long chatCount(User user, String text) throws Exception {
         long n = 0;
         for (JsonNode m : ok(getAs(user, "/chat/get-feed").param("userId", user.name()))) {

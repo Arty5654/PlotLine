@@ -4,6 +4,8 @@ struct GoalsView: View {
     @State private var selectedView: GoalViewType = .weekly
     @State private var tasks: [TaskItem] = []
     @State private var longTermGoals: [LongTermGoal] = []
+    /// the weekly goals have loaded (until then a step's weekly goal can't be checked)
+    @State private var weeklyLoaded = false
 
     @State private var selectedPriorityFilter: Priority? = nil
 
@@ -72,6 +74,8 @@ struct GoalsView: View {
                 let decodedResponse = try decoder.decode(GoalsResponse.self, from: data)
                 DispatchQueue.main.async {
                     self.tasks = decodedResponse.weeklyGoals
+                    self.weeklyLoaded = true
+                    dropStaleWeeklyLinks()
                     WidgetDataWriter.writeGoals(decodedResponse.weeklyGoals)
                     WidgetDataWriter.reloadWidgets()
                     // e.g. on a new phone: put this account's saved reminders back on it
@@ -96,11 +100,26 @@ struct GoalsView: View {
                 let decodedResponse = try JSONDecoder().decode(LongTermGoalsResponse.self, from: data)
                 DispatchQueue.main.async {
                     self.longTermGoals = decodedResponse.longTermGoals
+                    dropStaleWeeklyLinks()
                     GoalReminders.syncLongTerm(decodedResponse.longTermGoals) // e.g. on a new phone
                 }
             } catch {
                 AppBanner.report("load your long-term goals", error, retry: { fetchLongTermGoals() })
             }
         }.resume()
+    }
+
+    /// A step stays marked "Weekly" only while its weekly goal exists. Removing the weekly goal
+    /// another way (Reset Weekly Goals, an older app, another phone) could leave the link behind.
+    private func dropStaleWeeklyLinks() {
+        guard weeklyLoaded else { return }
+        let weeklyIds = Set(tasks.map(\.id))
+        for g in longTermGoals.indices {
+            for s in longTermGoals[g].steps.indices {
+                if let id = longTermGoals[g].steps[s].weeklyGoalId, !weeklyIds.contains(id) {
+                    longTermGoals[g].steps[s].weeklyGoalId = nil
+                }
+            }
+        }
     }
 }

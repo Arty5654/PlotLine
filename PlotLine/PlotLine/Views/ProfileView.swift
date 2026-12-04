@@ -7,7 +7,8 @@ struct ProfileView: View {
     // profile fields
     @State private var displayName: String = ""
     
-    @State private var birthday: Date = Date()
+    /// nil until the user picks one, so an unset birthday is never saved as today
+    @State private var birthday: Date?
     
     @State private var homeCity: String = ""
 
@@ -43,9 +44,7 @@ struct ProfileView: View {
                             Divider()
                             PLFieldRow(label: "Home city", placeholder: "City", text: $homeCity)
                             Divider()
-                            DatePicker("Birthday", selection: $birthday, displayedComponents: .date)
-                                .foregroundColor(PLColor.textPrimary)
-                                .padding(.vertical, 2)
+                            birthdayRow
                         }
                         .plCard()
 
@@ -238,13 +237,35 @@ struct ProfileView: View {
         }
     }
 
+    private var birthdayRow: some View {
+        HStack {
+            Text("Birthday").foregroundColor(PLColor.textPrimary)
+            Spacer()
+            if let picked = birthday {
+                DatePicker("Birthday",
+                           selection: Binding(get: { picked }, set: { birthday = $0 }),
+                           in: ...Date(), displayedComponents: .date)
+                    .labelsHidden()
+                Button { birthday = nil } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundColor(Color(.tertiaryLabel))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear birthday")
+            } else {
+                // start the picker in a likely year instead of today
+                Button("Add") { birthday = Calendar.current.date(byAdding: .year, value: -25, to: Date()) }
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
     private func saveProfileChanges() {
         isUploading = true
         Task {
             do {
                 try await ProfileAPI.saveProfile(username: self.username,
                                                  name: self.displayName,
-                                                 birthday: formatDate(self.birthday),
+                                                 birthday: self.birthday.map(formatDate),
                                                  city: self.homeCity)
 
                 if let selectedImage {
@@ -272,6 +293,7 @@ struct ProfileView: View {
 
     private func formatDate(_ date: Date) -> String {
         let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd"
         return formatter.string(from: date)
     }
@@ -295,10 +317,11 @@ struct ProfileView: View {
         }
     }
 
-    private func parseDate(_ dateString: String) -> Date {
+    private func parseDate(_ dateString: String) -> Date? {
         let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd"
-        return formatter.date(from: dateString) ?? Date()
+        return formatter.date(from: dateString)
     }
 }
 
