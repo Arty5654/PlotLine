@@ -42,6 +42,24 @@ class CalendarViewModel: ObservableObject {
         user?.grantedScopes?.contains(GoogleCalendarAPI.calendarScope) == true
     }
 
+    /// Whether this account finished a Google Calendar import (tapped Import). Granting Google
+    /// the calendar permission alone doesn't count: someone can sign in, see the preview and cancel.
+    static func googleImportFinished(for username: String) -> Bool {
+        UserDefaults.standard.bool(forKey: googleImportKey(username))
+    }
+
+    static func setGoogleImportFinished(_ finished: Bool, for username: String) {
+        if finished {
+            UserDefaults.standard.set(true, forKey: googleImportKey(username))
+        } else {
+            UserDefaults.standard.removeObject(forKey: googleImportKey(username))
+        }
+    }
+
+    private static func googleImportKey(_ username: String) -> String {
+        "googleCalendarImported_\(username.lowercased())"
+    }
+
     private let friendColorPalette: [Color] = [.purple, .orange, .pink, .teal, .indigo, .mint]
 
     // one entry per event to approve or answer, not one per date of a repeating one
@@ -662,8 +680,16 @@ class CalendarViewModel: ObservableObject {
             await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
                 GIDSignIn.sharedInstance.restorePreviousSignIn { _, _ in c.resume() }
             }
-            // signed in to PlotLine with Google but never connected the calendar: don't ask for it now
-            let connected = Self.hasCalendarAccess(GIDSignIn.sharedInstance.currentUser)
+            // signed in to PlotLine with Google but never connected the calendar: don't ask for it now.
+            // Granted the permission but cancelled before importing: don't import it behind their back.
+            let user = username
+            var imported = Self.googleImportFinished(for: user)
+            if !imported && events.contains(where: { $0.id.hasPrefix("gcal_") }) {
+                // imported before this was remembered on the phone
+                imported = true
+                Self.setGoogleImportFinished(true, for: user)
+            }
+            let connected = imported && Self.hasCalendarAccess(GIDSignIn.sharedInstance.currentUser)
             await MainActor.run { googleCalendarConnected = connected }
             guard connected else { return }
             await syncGoogleCalendar(quiet: true)
@@ -695,6 +721,7 @@ class CalendarViewModel: ObservableObject {
     func disconnectGoogleCalendar() {
         GIDSignIn.sharedInstance.signOut()
         googleCalendarConnected = false
+        Self.setGoogleImportFinished(false, for: username)
         events.removeAll { $0.id.hasPrefix("gcal_") }
         let user = username
         Task {

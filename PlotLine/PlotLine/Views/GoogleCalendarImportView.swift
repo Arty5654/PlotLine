@@ -61,8 +61,11 @@ struct GoogleCalendarImportView: View {
             .onAppear {
                 GIDSignIn.sharedInstance.restorePreviousSignIn { user, _ in
                     DispatchQueue.main.async {
-                        // signed in with Google isn't the same as having connected the calendar
-                        if CalendarViewModel.hasCalendarAccess(user) { state = .connected }
+                        // signed in with Google, or granted the permission and then cancelled,
+                        // isn't the same as having imported the calendar
+                        if CalendarViewModel.hasCalendarAccess(user) && calendarVM.googleCalendarConnected {
+                            state = .connected
+                        }
                     }
                 }
             }
@@ -286,7 +289,10 @@ struct GoogleCalendarImportView: View {
                 // One request: backend replaces all gcal_ events atomically
                 _ = try await CalendarAPI.batchSyncGcal(gcalEvents, username: calendarVM.username)
                 await calendarVM.reloadEvents()
-                await MainActor.run { calendarVM.googleCalendarConnected = true }
+                await MainActor.run {
+                    CalendarViewModel.setGoogleImportFinished(true, for: calendarVM.username)
+                    calendarVM.googleCalendarConnected = true
+                }
                 await MainActor.run {
                     importedCount = fetchedEvents.count
                     state = .connected
