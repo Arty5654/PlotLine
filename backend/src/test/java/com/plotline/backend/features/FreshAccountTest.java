@@ -54,6 +54,9 @@ class FreshAccountTest extends FeatureTestBase {
             "q", List.of("apple"),
             "risk", List.of("medium"));
 
+    // answers 404 unless it's the Google site verification file this server was set up with
+    private static final Set<String> NOT_OURS_HERE = Set.of("/{file:google[A-Za-z0-9_-]+\\.html}");
+
     // these need the id of something the user creates first
     private static final Set<String> NEEDS_EXISTING_ITEM = Set.of(
             "/api/groceryLists/{listId}/details",
@@ -91,7 +94,7 @@ class FreshAccountTest extends FeatureTestBase {
             if (!entry.getKey().getMethodsCondition().getMethods().contains(RequestMethod.GET)) continue;
 
             for (String pattern : entry.getKey().getPatternValues()) {
-                if (OUTSIDE_SERVICE.contains(pattern)) continue;
+                if (OUTSIDE_SERVICE.contains(pattern) || NOT_OURS_HERE.contains(pattern)) continue;
                 List<String> paths = fillPath(pattern, me.name());
                 if (paths == null) { notCalled.add(pattern); continue; }
 

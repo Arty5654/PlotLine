@@ -393,6 +393,28 @@ public class LongTermGoalsService {
     return found[0];
   }
 
+  /**
+   * Unlinks every step whose weekly goal isn't in {@code liveWeeklyIds} (e.g. after Reset Weekly
+   * Goals), so it shows "Make weekly" again. Saves only if something changed.
+   */
+  public boolean dropWeeklyLinksExcept(String username, java.util.Set<Integer> liveWeeklyIds) {
+    return modify(username, (active, archived) -> {
+      boolean changed = false;
+      for (List<LongTermGoal> list : List.of(active, archived)) {
+        for (LongTermGoal goal : list) {
+          if (goal.getSteps() == null) continue;
+          for (LongTermStep step : goal.getSteps()) {
+            if (step.getWeeklyGoalId() != null && !liveWeeklyIds.contains(step.getWeeklyGoalId())) {
+              step.setWeeklyGoalId(null);
+              changed = true;
+            }
+          }
+        }
+      }
+      return changed;
+    });
+  }
+
   /** links a step to a weekly goal, or unlinks it (null) */
   public boolean setStepWeeklyGoal(String username, UUID goalId, UUID stepId, Integer weeklyGoalId) {
     return modify(username, (active, archived) -> {

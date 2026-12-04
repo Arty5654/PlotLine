@@ -136,15 +136,18 @@ private struct GroceryListRows: View {
                 }
                 .tint(.blue)
             }
+            // a row's background ignores its insets, so it's inset by hand to line up with the
+            // cards above (edges at lg), and the text sits a card's padding inside it
             .listRowBackground(
                 PLColor.surface
                     .clipShape(RoundedRectangle(cornerRadius: PLRadius.md))
                     .overlay(RoundedRectangle(cornerRadius: PLRadius.md).stroke(PLColor.cardBorder))
                     .padding(.vertical, 3)
+                    .padding(.horizontal, PLSpacing.lg)
             )
             .listRowSeparator(.hidden)
-            .listRowInsets(EdgeInsets(top: PLSpacing.xs, leading: PLSpacing.lg,
-                                     bottom: PLSpacing.xs, trailing: PLSpacing.lg))
+            .listRowInsets(EdgeInsets(top: PLSpacing.sm, leading: PLSpacing.lg + PLSpacing.md,
+                                     bottom: PLSpacing.sm, trailing: PLSpacing.lg + PLSpacing.md))
         }
     }
 }

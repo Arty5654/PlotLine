@@ -714,7 +714,7 @@ public class WeeklyMonthlyCostController {
 
     /**
      * The monthly trophies for one finished month, checked once (users/<u>/trophy-months.json):
-     * Monthly Budgetor when spending (fixed costs counted once) was at or under the budget, Budget
+     * Monthly Budgeter when spending (fixed costs counted once) was at or under the budget, Budget
      * Pacer at least 5% under, Healthy Eater when eating out went down and groceries didn't. A month
      * with nothing tracked isn't checked.
      */

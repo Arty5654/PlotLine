@@ -5,11 +5,14 @@ import SwiftUI
 final class SocialRouter: ObservableObject {
     static let shared = SocialRouter()
     @Published var request: SocialTabView.Tab?
+    /// "add" asks the Friends page to open its Add Friends search as soon as it shows
+    @Published var openAddFriends = false
 
     func open(_ tab: String?) {
         switch tab {
         case "chat": request = .chat
         case "feed": request = .third
+        case "add": request = .friends; openAddFriends = true
         default: request = .friends
         }
     }

@@ -266,6 +266,11 @@ struct GoogleCalendarImportView: View {
                 }
             } catch {
                 await MainActor.run {
+                    // closing the Google sheet isn't an error: go back to the options
+                    if (error as? GIDSignInError)?.code == .canceled {
+                        state = .idle
+                        return
+                    }
                     errorMessage = error.localizedDescription
                     state = .error
                 }

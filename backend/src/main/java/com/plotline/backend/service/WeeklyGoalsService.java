@@ -72,6 +72,26 @@ public class WeeklyGoalsService {
     return "Has completed \"" + task.getName() + "\" from their weekly goals!";
   }
 
+  /** the ids of this user's weekly goals (empty if they have none); null if they couldn't be read */
+  public Set<Integer> goalIds(String username) {
+    try {
+      byte[] data = s3Client.getObjectAsBytes(GetObjectRequest.builder()
+          .bucket(bucketName).key("users/" + normalize(username) + "/weekly-goals.json").build()).asByteArray();
+      ObjectMapper objectMapper = new ObjectMapper();
+      objectMapper.registerModule(new JavaTimeModule());
+      Map<String, List<TaskItem>> goalsData = objectMapper.readValue(data, new TypeReference<>() {
+      });
+      Set<Integer> ids = new HashSet<>();
+      for (TaskItem task : goalsData.getOrDefault("weeklyGoals", List.of())) ids.add(task.getId());
+      return ids;
+    } catch (NoSuchKeyException e) {
+      return new HashSet<>();
+    } catch (Exception e) {
+      log.error("Reading weekly goal ids failed", e);
+      return null;
+    }
+  }
+
   /** one weekly goal, or null */
   public TaskItem findGoal(String username, int taskId) {
     try {

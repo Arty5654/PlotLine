@@ -410,7 +410,9 @@ struct SpendingPreviewWidget: View {
                 .chartXAxis {
                     AxisMarks(values: points.map(\.date)) { value in
                         AxisGridLine()
-                        AxisValueLabel {
+                        // centered under each point: date labels start at the tick by default,
+                        // which leaves no room for Saturday's at the right edge
+                        AxisValueLabel(anchor: .top) {
                             if let date = value.as(Date.self) {
                                 Text(date, format: .dateTime.weekday(.narrow))
                             }
@@ -418,6 +420,7 @@ struct SpendingPreviewWidget: View {
                     }
                 }
                 .chartYAxis { AxisMarks(position: .leading) }
+                .chartXScale(range: .plotDimension(padding: 12))
                 .frame(height: 180)
                 .animation(.easeInOut, value: points.count)   // <— no Equatable requirement
             }
@@ -483,12 +486,26 @@ struct SpendingPreviewWidget: View {
 }
 
 
-// MARK: - Goals Widget (same data, modern card)
+// MARK: - Goals Widget (weekly goals first, then long-term goals with their progress)
 struct GoalsWidget: View {
     @EnvironmentObject var calendarVM: CalendarViewModel
     @State private var tasks: [TaskItem] = []
+    @State private var longTermGoals: [LongTermGoal] = []
     @State private var isLoading = true
     let username = UserDefaults.standard.string(forKey: "loggedInUsername") ?? "Guest"
+
+    private enum Row: Identifiable {
+        case weekly(TaskItem)
+        case longTerm(LongTermGoal)
+        var id: String {
+            switch self {
+            case .weekly(let t): return "w\(t.id)"
+            case .longTerm(let g): return "l\(g.id)"
+            }
+        }
+    }
+
+    private var rows: [Row] { tasks.map(Row.weekly) + longTermGoals.map(Row.longTerm) }
 
     var body: some View {
         NavigationLink { GoalsView().environmentObject(calendarVM) } label: {
@@ -502,23 +519,37 @@ struct GoalsWidget: View {
 
                 if isLoading {
                     HStack { Spacer(); ProgressView(); Spacer() }.padding(.vertical, 6)
-                } else if tasks.isEmpty {
+                } else if rows.isEmpty {
                     Text("No goals yet")
                         .foregroundColor(PLColor.textSecondary)
                         .italic()
                         .frame(maxWidth: .infinity, alignment: .center)
                         .padding(.vertical, 6)
                 } else {
-                    VStack(alignment: .leading, spacing: 6) {
-                        ForEach(Array(tasks.prefix(3)), id: \.id) { t in
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(t.name).font(.body)
-                                Text("Due: \(formatDate(t.dueDate))")
-                                    .font(.caption).foregroundColor(PLColor.textSecondary)
+                    VStack(alignment: .leading, spacing: PLSpacing.sm) {
+                        ForEach(Array(rows.prefix(3))) { row in
+                            switch row {
+                            case .weekly(let t):
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(t.name).font(.body)
+                                    Text("Due: \(formatDate(t.dueDate))")
+                                        .font(.caption).foregroundColor(PLColor.textSecondary)
+                                }
+                            case .longTerm(let g):
+                                let done = g.completedSteps
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(g.title).font(.body)
+                                    if !g.steps.isEmpty {
+                                        ProgressView(value: Double(done), total: Double(g.steps.count))
+                                            .tint(PLColor.success)
+                                        Text("\(done) of \(g.steps.count) steps")
+                                            .font(.caption).foregroundColor(PLColor.textSecondary)
+                                    }
+                                }
                             }
                         }
-                        if tasks.count > 3 {
-                            Text("+ \(tasks.count - 3) more")
+                        if rows.count > 3 {
+                            Text("+ \(rows.count - 3) more")
                                 .font(.caption).foregroundColor(PLColor.textSecondary)
                                 .padding(.top, 2)
                         }
@@ -539,28 +570,38 @@ struct GoalsWidget: View {
     }
 
     private func fetchGoals() async {
-        guard let url = URL(string: "\(BackendConfig.baseURLString)/api/goals/\(username)") else { return }
-        var request = URLRequest(url: url); request.httpMethod = "GET"
-        BackendConfig.addApiKey(to: &request)
-
-        do {
-            let (data, _) = try await URLSession.shared.data(for: request)
-            let decoder = JSONDecoder()
-            let fmt = DateFormatter(); fmt.dateFormat = "yyyy-MM-dd"
-            decoder.dateDecodingStrategy = .formatted(fmt)
-
-            // response shape: { "weeklyGoals": [...] }
-            if let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let arr = root["weeklyGoals"],
-               let arrData = try? JSONSerialization.data(withJSONObject: arr) {
-                let decoded = try decoder.decode([TaskItem].self, from: arrData)
-                await MainActor.run { self.tasks = decoded; self.isLoading = false }
-            } else {
-                await MainActor.run { self.tasks = []; self.isLoading = false }
-            }
-        } catch {
-            await MainActor.run { self.tasks = []; self.isLoading = false }
+        async let weekly = fetchWeekly()
+        async let longTerm = fetchLongTerm()
+        let (w, l) = await (weekly, longTerm)
+        await MainActor.run {
+            // a failed load keeps what was showing rather than claiming there are no goals
+            if let w { self.tasks = w }
+            if let l { self.longTermGoals = l }
+            self.isLoading = false
         }
+    }
+
+    private func load(_ path: String) async -> Data? {
+        guard let url = URL(string: "\(BackendConfig.baseURLString)/api/goals/\(username)\(path)") else { return nil }
+        var request = URLRequest(url: url)
+        BackendConfig.addApiKey(to: &request)
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? false else { return nil }
+        return data
+    }
+
+    private func fetchWeekly() async -> [TaskItem]? {
+        guard let data = await load("") else { return nil }
+        let decoder = JSONDecoder()
+        let fmt = DateFormatter(); fmt.dateFormat = "yyyy-MM-dd"
+        decoder.dateDecodingStrategy = .formatted(fmt)
+        // older versions saved copies of the old savings goal on the server
+        return (try? decoder.decode(GoalsResponse.self, from: data))?.weeklyGoals.filter { !$0.isFinancialGoal }
+    }
+
+    private func fetchLongTerm() async -> [LongTermGoal]? {
+        guard let data = await load("/long-term") else { return nil }
+        return (try? JSONDecoder().decode(LongTermGoalsResponse.self, from: data))?.longTermGoals
     }
 }
 

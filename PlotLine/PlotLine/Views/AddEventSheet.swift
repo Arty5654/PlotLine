@@ -68,13 +68,24 @@ struct AddEventSheet: View {
 
         _title = State(initialValue: "")
         _description = State(initialValue: "")
-        _startDate = State(initialValue: defaultDate)
-        _endDate = State(initialValue: defaultDate)
+        let start = Self.suggestedStart(on: defaultDate)
+        _startDate = State(initialValue: start)
+        _endDate = State(initialValue: Calendar.current.date(byAdding: .hour, value: 1, to: start) ?? start)
         _recurrence = State(initialValue: "none")
         _repeatEnd = State(initialValue: Calendar.current.date(byAdding: .month, value: 3, to: defaultDate) ?? defaultDate)
         _internalEventId = State(initialValue: UUID().uuidString)
         _selectedReminders = State(initialValue: [])
         _friendsCanSee = State(initialValue: true)
+    }
+
+    /// Like Apple Calendar: today starts at the next full hour (2:20 PM → 3:00 PM), any other day at 9:00 AM.
+    static func suggestedStart(on day: Date, now: Date = Date()) -> Date {
+        let cal = Calendar.current
+        if cal.isDate(day, inSameDayAs: now) {
+            let hourStart = cal.dateInterval(of: .hour, for: now)?.start ?? now
+            return cal.date(byAdding: .hour, value: 1, to: hourStart) ?? now
+        }
+        return cal.date(bySettingHour: 9, minute: 0, second: 0, of: day) ?? day
     }
 
     // MARK: - Init for editing an existing event

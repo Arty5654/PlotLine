@@ -56,6 +56,12 @@ struct FriendsView: View {
                 .accessibilityLabel("Add friends")
             }
         }
+        // "Find Friends" elsewhere in the app lands straight on the search
+        .onReceive(SocialRouter.shared.$openAddFriends) { open in
+            guard open else { return }
+            SocialRouter.shared.openAddFriends = false
+            showSearchSheet = true
+        }
         .sheet(isPresented: $showSearchSheet) {
             // Add-Friends sheet wrapped in its own NavigationStack
             NavigationStack {

@@ -158,7 +158,7 @@ class FixedCostsFeatureTest extends FeatureTestBase {
     @Test
     @DisplayName("Over-counted monthly trophies start over once per account; progress after that is kept")
     void overCountedReset() throws Exception {
-        // trophies as an account had them before the fix: Monthly Budgetor at 14 (Diamond)
+        // trophies as an account had them before the fix: Monthly Budgeter at 14 (Diamond)
         JsonNode defaults = ok(getAs(newUser(), "/profile/get-trophies").param("username", newUser().name()));
         var inflated = (com.fasterxml.jackson.databind.node.ArrayNode) defaults.deepCopy();
         for (JsonNode t : inflated) {

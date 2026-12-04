@@ -21,6 +21,7 @@ public final class PublicEndpoints {
     );
 
     private static final Set<String> PUBLIC_GETS = Set.of(
+            "/",            // homepage (the Google OAuth consent screen links to it)
             "/invite",
             "/plaid-oauth",
             "/terms",
@@ -81,6 +82,8 @@ public final class PublicEndpoints {
         if (path.startsWith("/.well-known/") || path.equals("/error")) return true;
         if ("POST".equals(method) && PUBLIC_POSTS.contains(path)) return true;
         if ("GET".equals(method) && PUBLIC_GETS.contains(path)) return true;
+        // Google Search Console's site verification file (see LegalController)
+        if ("GET".equals(method) && path.matches("/" + com.plotline.backend.controller.LegalController.GOOGLE_FILE_PATTERN)) return true;
         return false;
     }
 }

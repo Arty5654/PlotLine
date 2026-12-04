@@ -248,7 +248,14 @@ struct CalendarAPI {
     }
 
     static func deleteEventByType(_ type: String, username: String) async throws {
-        guard let url = URL(string: "\(baseURL)/calendar/delete-by-type?username=\(username)&type=\(type)") else {
+        // the type holds a goal name, which can contain "&" or "#", so encode it as a query item
+        var components = URLComponents(string: "\(baseURL)/calendar/delete-by-type")
+        components?.queryItems = [URLQueryItem(name: "username", value: username),
+                                  URLQueryItem(name: "type", value: type)]
+        // a "+" left as is reads as a space on the server
+        let query = components?.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        components?.percentEncodedQuery = query
+        guard let url = components?.url else {
             throw URLError(.badURL)
         }
         var request = URLRequest(url: url)

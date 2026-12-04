@@ -37,6 +37,8 @@ struct GroceryListDetailView: View {
     @State private var isGenerating: Bool = false
     // the list's recipe: made with the list ("From meal") or later with "Get Recipe"
     @State private var recipeMealID: String?
+    // the attached meal's name; changes when "Generate Meal" links one
+    @State private var linkedMealName: String?
     @State private var openedRecipe: Meal?
     @State private var isOpeningRecipe = false
     @State private var errorMessage: String? = nil
@@ -62,6 +64,7 @@ struct GroceryListDetailView: View {
         // lists) so they render immediately; getItems then keeps them fresh.
         _items = State(initialValue: groceryList.items)
         _members = State(initialValue: groceryList.members ?? [])
+        _linkedMealName = State(initialValue: groceryList.mealName)
         _savedEstimate = AppStorage(wrappedValue: 0, "estimate-\(groceryList.id.uuidString)")
     }
 
@@ -90,7 +93,7 @@ struct GroceryListDetailView: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(groceryList.name)
                                 .font(.title2).bold()
-                            if let mealName = groceryList.mealName {
+                            if let mealName = linkedMealName {
                                 Label(mealName, systemImage: "fork.knife")
                                     .font(.subheadline)
                                     .foregroundColor(PLColor.textSecondary)
@@ -404,7 +407,10 @@ struct GroceryListDetailView: View {
             Text(archiveSuccess == true ? "Your grocery list was archived successfully." : "There was an issue archiving the list.")
         }
         .alert("Meal Created", isPresented: $showMealCreatedAlert) {
-            Button("OK") { }
+            if recipeMealID != nil {
+                Button("View Recipe") { openRecipe() }
+            }
+            Button("OK", role: .cancel) { }
         } message: {
             Text(mealCreatedMessage)
         }
@@ -499,6 +505,7 @@ struct GroceryListDetailView: View {
         do {
             let fresh = try await GroceryListAPI.getGroceryList(listId: groceryList.id.uuidString)
             if let mealID = fresh.mealID, mealID != recipeMealID { recipeMealID = mealID }
+            if let name = fresh.mealName, name != linkedMealName { linkedMealName = name }
             let freshMembers = fresh.members ?? []
             if freshMembers != members {
                 members = freshMembers
@@ -702,12 +709,12 @@ struct GroceryListDetailView: View {
 
     private enum RecipeAction { case view, get, generate }
 
-    /// Lists made from a meal (and older AI-made lists) have a recipe: "View Recipe", or "Get Recipe"
-    /// to make it once if they don't yet. Lists you built yourself or from a goal keep "Generate Meal".
+    /// A list with a meal attached shows "View Recipe". Without one, lists made from a meal (and older
+    /// AI-made lists) offer "Get Recipe"; lists you built yourself or from a goal offer "Generate Meal".
     private var recipeAction: RecipeAction {
+        if recipeMealID != nil { return .view }
         let fromMeal = (groceryList.isAI ?? false) && groceryList.source != "goal"
-        guard fromMeal else { return .generate }
-        return recipeMealID != nil ? .view : .get
+        return fromMeal ? .get : .generate
     }
 
     @ViewBuilder
@@ -827,6 +834,15 @@ struct GroceryListDetailView: View {
         Task {
             do {
                 let result = try await GroceryListAPI.generateMealFromList(listID: groceryList.id.uuidString, groceryListItems: groceryListItems)
+                // the server linked the new meal to this list: show it, and swap the button to View Recipe
+                // so a second tap can't make a duplicate
+                if !result.contains("INCOMPATIBLE:"),
+                   let fresh = try? await GroceryListAPI.getGroceryList(listId: groceryList.id.uuidString) {
+                    await MainActor.run {
+                        recipeMealID = fresh.mealID
+                        linkedMealName = fresh.mealName
+                    }
+                }
                 await MainActor.run {
                     isGenerating = false
                     if let incompatiblePrefix = result.range(of: "INCOMPATIBLE:") {

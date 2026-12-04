@@ -43,7 +43,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
  * in-memory S3. Only things that would reach AWS/Twilio/Plaid directly are mocked.
  * Walks through: sign up, use your data, get blocked from others', befriend, refresh, delete.
  */
-@SpringBootTest(properties = {"plotline.ratelimit.enabled=false", "plotline.membership.required=false"}) // these have their own tests
+@SpringBootTest(properties = {"plotline.ratelimit.enabled=false", "plotline.membership.required=false", // these have their own tests
+        "GOOGLE_SITE_VERIFICATION=test-code_123"})
 @AutoConfigureMockMvc
 @Import(FullStackAuthFlowTest.InMemoryStorage.class)
 class FullStackAuthFlowTest {
@@ -192,6 +193,13 @@ class FullStackAuthFlowTest {
         MvcResult privacy = mockMvc.perform(get("/privacy")).andReturn();
         assertThat(privacy.getResponse().getStatus()).isEqualTo(200);
         assertThat(privacy.getResponse().getContentAsString()).contains("Privacy Policy", "Plaid");
+        // the homepage too (the Google OAuth consent screen links to it), with Google's site verification tag
+        MvcResult home = mockMvc.perform(get("/")).andReturn();
+        assertThat(home.getResponse().getStatus()).isEqualTo(200);
+        assertThat(home.getResponse().getContentAsString()).contains("PlotLine", "Google Calendar", "href=\"/privacy\"",
+                "<meta name=\"google-site-verification\" content=\"test-code_123\">");
+        // Google's verification file address needs no login either (404: this test uses a tag code)
+        assertThat(mockMvc.perform(get("/google1a2b3c4d.html")).andReturn().getResponse().getStatus()).isEqualTo(404);
 
         // sign-up without agreeing is refused
         JsonNode refused = call(withKey(post("/auth/signup")).contentType(MediaType.APPLICATION_JSON)

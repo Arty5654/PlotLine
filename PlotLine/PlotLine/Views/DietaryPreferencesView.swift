@@ -41,6 +41,7 @@ struct DietaryPreferencesView: View {
 
     @State private var isEditing = false
     @State private var isSaving = false
+    @State private var confirmDiscard = false
 
     // Local editable copy
     @State private var lactoseIntolerant = false
@@ -77,7 +78,16 @@ struct DietaryPreferencesView: View {
             }
             .navigationTitle("Dietary Preferences")
             .navigationBarTitleDisplayMode(.inline)
+            // while editing, Cancel replaces Back so unsaved toggles aren't lost by accident
+            .navigationBarBackButtonHidden(isEditing)
             .toolbar {
+                if isEditing {
+                    ToolbarItem(placement: .navigationBarLeading) {
+                        Button("Cancel") {
+                            if hasChanges { confirmDiscard = true } else { cancelEditing() }
+                        }
+                    }
+                }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     if isSaving {
                         ProgressView()
@@ -94,6 +104,10 @@ struct DietaryPreferencesView: View {
                         .fontWeight(.semibold)
                     }
                 }
+            }
+            .confirmationDialog("Discard your changes?", isPresented: $confirmDiscard, titleVisibility: .visible) {
+                Button("Discard Changes", role: .destructive) { cancelEditing() }
+                Button("Keep Editing", role: .cancel) {}
             }
             .onAppear { loadFromBinding() }
     }
@@ -165,6 +179,22 @@ struct DietaryPreferencesView: View {
 
     private func startEditing() {
         loadFromBinding()
+    }
+
+    private func cancelEditing() {
+        loadFromBinding()
+        isEditing = false
+    }
+
+    private var hasChanges: Bool {
+        let saved = dietaryRestrictions
+        return lactoseIntolerant != (saved?.lactoseIntolerant ?? false)
+            || vegetarian != (saved?.vegetarian ?? false)
+            || vegan != (saved?.vegan ?? false)
+            || glutenFree != (saved?.glutenFree ?? false)
+            || kosher != (saved?.kosher ?? false)
+            || dairyFree != (saved?.dairyFree ?? false)
+            || nutFree != (saved?.nutFree ?? false)
     }
 
     private func commitChanges() {
