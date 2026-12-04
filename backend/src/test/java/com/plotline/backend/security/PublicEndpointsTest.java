@@ -25,6 +25,10 @@ class PublicEndpointsTest {
         assertThat(isPublic("GET", "/.well-known/apple-app-site-association")).isTrue();
         assertThat(isPublic("POST", "/auth/signin/")).isTrue();
         assertThat(isPublic("POST", "/api/payments/apple/notifications")).isTrue(); // Apple's servers, signature-checked
+        assertThat(isPublic("GET", "/")).isTrue();    // homepage
+        assertThat(isPublic("POST", "/")).isFalse();
+        assertThat(isPublic("GET", "/google1a2b3c4d.html")).isTrue();   // Google's site verification file
+        assertThat(isPublic("GET", "/google/../auth/x.html")).isFalse();
     }
 
     private static boolean withoutMembership(String method, String path) {

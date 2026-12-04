@@ -32,6 +32,8 @@ public class ApiKeyFilter extends OncePerRequestFilter {
         String path = request.getRequestURI();
         return path.startsWith("/invite")
             || path.startsWith("/.well-known/")
+            || path.equals("/")         // homepage, opened in a browser and linked from Google
+            || path.matches("/" + com.plotline.backend.controller.LegalController.GOOGLE_FILE_PATTERN) // fetched by Google
             || path.equals("/terms")     // opened in a browser and linked from App Store Connect
             || path.equals("/privacy")
             || path.equals("/api/payments/apple/notifications") // sent by Apple, which can't add our key
