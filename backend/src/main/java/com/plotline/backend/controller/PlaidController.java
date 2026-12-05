@@ -70,7 +70,7 @@ import java.util.Map;
       log.error("Exception creating link token: {}", e.getMessage());
       log.error("createLinkToken failed", e);
       return ResponseEntity.status(500)
-          .body(Map.of("error", "Failed to create link token", "message", e.getMessage()));
+          .body(Map.of("error", "Failed to create link token"));
     }
   }
 

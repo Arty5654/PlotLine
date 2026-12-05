@@ -11,11 +11,11 @@ import com.plotline.backend.service.SmsService;
 import com.plotline.backend.testsupport.InMemoryS3Client;
 import io.github.cdimascio.dotenv.Dotenv;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.boot.test.mock.mockito.MockBean;
-import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import com.plotline.backend.push.PushService;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
@@ -23,6 +23,8 @@ import org.springframework.context.annotation.Primary;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.RequestBuilder;
+import org.springframework.test.web.servlet.request.AbstractMockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import software.amazon.awssdk.services.s3.S3Client;
 
@@ -59,15 +61,15 @@ abstract class FeatureTestBase {
         }
     }
 
-    @MockBean protected SmsService smsService;
-    @MockBean protected OpenAIService openAIService;
-    @MockBean protected PlaidApi plaidApi;
+    @MockitoBean protected SmsService smsService;
+    @MockitoBean protected OpenAIService openAIService;
+    @MockitoBean protected PlaidApi plaidApi;
     /** never the real EIA in tests (not configured unless a test says so) */
-    @MockBean protected com.plotline.backend.commute.EiaPrices eia;
-    @MockBean protected ExternalDataClient externalDataClient; // never call the real NewsAPI / USDA from tests
-    @MockBean protected com.plotline.backend.investing.TickerDirectory tickerDirectory; // never download Nasdaq's list
-    @SpyBean protected PushService pushService; // real, but tests can check what would be pushed
-    @MockBean protected com.plotline.backend.push.ApnsClient apnsClient; // never send real pushes from tests
+    @MockitoBean protected com.plotline.backend.commute.EiaPrices eia;
+    @MockitoBean protected ExternalDataClient externalDataClient; // never call the real NewsAPI / USDA from tests
+    @MockitoBean protected com.plotline.backend.investing.TickerDirectory tickerDirectory; // never download Nasdaq's list
+    @MockitoSpyBean protected PushService pushService; // real, but tests can check what would be pushed
+    @MockitoBean protected com.plotline.backend.push.ApnsClient apnsClient; // never send real pushes from tests
 
     @Autowired protected MockMvc mockMvc;
     @Autowired protected AuthService authService;
@@ -120,11 +122,12 @@ abstract class FeatureTestBase {
 
     // ── Requests ───────────────────────────────────────────────────────────────
 
-    protected MockHttpServletRequestBuilder withKey(MockHttpServletRequestBuilder request) {
+    // generic so uploads (multipart builders) work too
+    protected <B extends AbstractMockHttpServletRequestBuilder<B>> B withKey(B request) {
         return API_KEY == null || API_KEY.isBlank() ? request : request.header("X-API-Key", API_KEY);
     }
 
-    protected MockHttpServletRequestBuilder as(User user, MockHttpServletRequestBuilder request) {
+    protected <B extends AbstractMockHttpServletRequestBuilder<B>> B as(User user, B request) {
         return withKey(request).header("Authorization", "Bearer " + user.token());
     }
 
@@ -153,7 +156,7 @@ abstract class FeatureTestBase {
     }
 
     /** Performs the request, checks the status, and returns the body (JSON, or text wrapped as a TextNode). */
-    protected JsonNode call(MockHttpServletRequestBuilder request, int expectedStatus) throws Exception {
+    protected JsonNode call(RequestBuilder request, int expectedStatus) throws Exception {
         MvcResult result = mockMvc.perform(request).andReturn();
         String body = result.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
         assertThat(result.getResponse().getStatus())
@@ -165,7 +168,7 @@ abstract class FeatureTestBase {
         return TextNode.valueOf(body);
     }
 
-    protected JsonNode ok(MockHttpServletRequestBuilder request) throws Exception {
+    protected JsonNode ok(RequestBuilder request) throws Exception {
         return call(request, 200);
     }
 

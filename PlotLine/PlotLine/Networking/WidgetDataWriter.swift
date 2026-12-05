@@ -3,6 +3,7 @@
 // Call WidgetDataWriter.reloadWidgets() after writing to refresh widget timelines.
 
 import Foundation
+import Security
 import WidgetKit
 
 private let appGroupID = "group.com.ArteomAvetissian.PlotLine.shared"
@@ -57,14 +58,17 @@ enum WidgetDataWriter {
         if let key = BackendConfig.apiKey {
             sharedDefaults.set(key, forKey: WKey.apiKey)
         }
-        // widgets call the backend too, so they need the login token
-        sharedDefaults.set(KeychainManager.loadToken(), forKey: WKey.authToken)
+        // widgets call the backend too, so they need the login token: it goes in a Keychain item the
+        // widget can read, not the shared settings file (which is copied into phone backups)
+        WidgetToken.save(KeychainManager.loadToken())
+        sharedDefaults.removeObject(forKey: WKey.authToken) // where older versions kept it
     }
 
     // on sign-out: widgets stop fetching for the old account
     static func clearCredentials() {
         sharedDefaults.removeObject(forKey: WKey.username)
         sharedDefaults.removeObject(forKey: WKey.authToken)
+        WidgetToken.save(nil)
         reloadWidgets()
     }
 
@@ -264,5 +268,33 @@ enum WidgetDataWriter {
     private struct FinancialPeriodFile: Decodable {
         let totals: [String: Double]?
         let days: [String: [String: Double]]?
+    }
+}
+
+// MARK: - Widget login token (Keychain)
+
+/// The login token for the widgets, in a Keychain item shared through the app group (the widget
+/// reads it with WidgetToken in WidgetSharedData.swift). "This device only": it isn't copied to
+/// backups or other phones, and the widget can still read it in the background once the phone has
+/// been unlocked after a restart.
+enum WidgetToken {
+    private static let service = "com.ArteomAvetissian.PlotLine.widget-token"
+
+    private static var query: [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: service,
+         kSecAttrAccount as String: "widget",
+         kSecAttrAccessGroup as String: appGroupID]
+    }
+
+    /// saves the token (nil or empty removes it)
+    static func save(_ token: String?) {
+        SecItemDelete(query as CFDictionary)
+        guard let token, !token.isEmpty, let data = token.data(using: .utf8) else { return }
+        var item = query
+        item[kSecValueData as String] = data
+        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        let status = SecItemAdd(item as CFDictionary, nil)
+        if status != errSecSuccess { print("Couldn't save the widget token: \(status)") }
     }
 }

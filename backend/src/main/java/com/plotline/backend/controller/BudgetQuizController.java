@@ -387,7 +387,7 @@ public class BudgetQuizController {
             return ResponseEntity.ok(monthly);
         } catch (Exception e) {
             log.error("Debts failed", e);
-            return ResponseEntity.internalServerError().body("Error generating budget: " + e.getMessage());
+            return ResponseEntity.internalServerError().body("Error generating budget.");
         }
     }
 
@@ -406,7 +406,8 @@ public class BudgetQuizController {
             Map<String, Double> result = regenBudgetInternal(username, weeklyRequested, incomingCats, incomingKnown);
             return ResponseEntity.ok(result);
         } catch (Exception e) {
-            return ResponseEntity.status(500).body("Failed to regenerate: " + e.getMessage());
+            org.slf4j.LoggerFactory.getLogger(getClass()).error("Request failed", e);
+            return ResponseEntity.status(500).body("Failed to regenerate.");
         }
     }
 
@@ -737,7 +738,8 @@ public class BudgetQuizController {
           s3Service.uploadFile(key, stream, jsonData.length());
           return ResponseEntity.ok("Edited budget saved.");
       } catch (Exception e) {
-          return ResponseEntity.status(500).body("Failed to save edited budget: " + e.getMessage());
+          org.slf4j.LoggerFactory.getLogger(getClass()).error("Request failed", e);
+          return ResponseEntity.status(500).body("Failed to save edited budget.");
       }
   }
 
@@ -794,7 +796,8 @@ public class BudgetQuizController {
         budgetChanges.record(user);
         return ResponseEntity.ok("Reverted to original budget.");
     } catch (Exception e) {
-        return ResponseEntity.status(500).body("Failed to revert: " + e.getMessage());
+        org.slf4j.LoggerFactory.getLogger(getClass()).error("Request failed", e);
+        return ResponseEntity.status(500).body("Failed to revert.");
     }
   }
     // Get previous quiz

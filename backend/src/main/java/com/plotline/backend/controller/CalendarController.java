@@ -32,7 +32,7 @@ public class CalendarController {
             List<EventDto> eventList = calendarService.getEvents(username);
             return ResponseEntity.ok(new EventsResponse(true, null, eventList));
         } catch (Exception e) {
-            return ResponseEntity.badRequest().body(new EventsResponse(false, e.getMessage(), null));
+            return ResponseEntity.badRequest().body(new EventsResponse(false, com.plotline.backend.util.ErrorMessages.forApp(e), null));
         }
     }
 
@@ -67,11 +67,22 @@ public class CalendarController {
             newEvent.setAddedBy(request.getAddedBy());
             newEvent.setStatus(request.getStatus());
             if (request.getInviteStatuses() != null) newEvent.setInviteStatuses(request.getInviteStatuses());
+            if (!CurrentUser.is(request.getUsername())) {
+                // a friend adding to your calendar: always a plain event, waiting for your approval
+                // unless you turned that off (decided by the server, never by the request), and they
+                // can't invite people or answer invites for you
+                newEvent.setEventType("user");
+                newEvent.setStatus(null);
+                newEvent.setInvitedFriends(new java.util.ArrayList<>());
+                newEvent.setInviteStatuses(new java.util.HashMap<>());
+            }
 
             EventDto createdEvent = calendarService.createEvent(newEvent, request.getUsername());
             return ResponseEntity.ok(new EventResponse(true, null, createdEvent));
+        } catch (ForbiddenException e) {
+            throw e;
         } catch (Exception e) {
-            return ResponseEntity.badRequest().body(new EventResponse(false, e.getMessage(), null));
+            return ResponseEntity.badRequest().body(new EventResponse(false, com.plotline.backend.util.ErrorMessages.forApp(e), null));
         }
     }
 
@@ -101,7 +112,7 @@ public class CalendarController {
             EventDto savedEvent = calendarService.updateEvent(updatedEvent, request.getUsername());
             return ResponseEntity.ok(new EventResponse(true, null, savedEvent));
         } catch (Exception e) {
-            return ResponseEntity.badRequest().body(new EventResponse(false, e.getMessage(), null));
+            return ResponseEntity.badRequest().body(new EventResponse(false, com.plotline.backend.util.ErrorMessages.forApp(e), null));
         }
     }
 
@@ -111,7 +122,7 @@ public class CalendarController {
           calendarService.deleteEvent(request.getEventId(), request.getUsername());
           return ResponseEntity.ok(new EventResponse(true, null, null));
       } catch (Exception e) {
-          return ResponseEntity.badRequest().body(new EventResponse(false, e.getMessage(), null));
+          return ResponseEntity.badRequest().body(new EventResponse(false, com.plotline.backend.util.ErrorMessages.forApp(e), null));
       }
     }
 
@@ -126,7 +137,7 @@ public class CalendarController {
             boolean ok = calendarService.respondToEventInvite(username, eventId, accept);
             return ok ? ResponseEntity.ok("Success") : ResponseEntity.badRequest().body("Invite not found");
         } catch (Exception e) {
-            return ResponseEntity.badRequest().body(e.getMessage());
+            return ResponseEntity.badRequest().body(com.plotline.backend.util.ErrorMessages.forApp(e));
         }
     }
 
@@ -136,7 +147,7 @@ public class CalendarController {
             List<EventDto> result = calendarService.batchSyncGcalEvents(request.getUsername(), request.getEvents());
             return ResponseEntity.ok(new EventsResponse(true, null, result));
         } catch (Exception e) {
-            return ResponseEntity.badRequest().body(new EventsResponse(false, e.getMessage(), null));
+            return ResponseEntity.badRequest().body(new EventsResponse(false, com.plotline.backend.util.ErrorMessages.forApp(e), null));
         }
     }
 
@@ -147,7 +158,7 @@ public class CalendarController {
             List<EventDto> result = calendarService.replaceImportedEvents(request.getUsername(), "apple_", request.getEvents());
             return ResponseEntity.ok(new EventsResponse(true, null, result));
         } catch (Exception e) {
-            return ResponseEntity.badRequest().body(new EventsResponse(false, e.getMessage(), null));
+            return ResponseEntity.badRequest().body(new EventsResponse(false, com.plotline.backend.util.ErrorMessages.forApp(e), null));
         }
     }
 
@@ -157,7 +168,7 @@ public class CalendarController {
             calendarService.deleteEventsByType(username, type);
             return ResponseEntity.ok("Event deleted successfully");
         } catch (Exception e) {
-            return ResponseEntity.badRequest().body(e.getMessage());
+            return ResponseEntity.badRequest().body(com.plotline.backend.util.ErrorMessages.forApp(e));
         }
     }
 

@@ -317,6 +317,50 @@ class CalendarFeatureTest extends FeatureTestBase {
     }
 
     @Test
+    @DisplayName("A friend with 'add' access can't skip your approval or change your events")
+    void addAccessCantSkipApproval() throws Exception {
+        User owner = newUser();
+        User friend = newUser();
+        User other = newUser();
+        befriend(owner, friend);
+        befriend(owner, other);
+        JsonNode invite = ok(postJson(owner, "/calendar-access/send-invite",
+                Map.of("fromUsername", owner.name(), "toUsername", friend.name(), "level", "add", "requireApproval", true)));
+        ok(postJson(friend, "/calendar-access/respond-invite",
+                Map.of("recipientUsername", friend.name(), "inviteId", invite.get("id").asText(), "accept", true)));
+
+        // "approved", a non-plain type, invites and invite answers in the request are all ignored
+        Map<String, Object> sneaky = event(owner.name(), "Rent due");
+        sneaky.put("addedBy", friend.name());
+        sneaky.put("eventType", "rent");
+        sneaky.put("status", "approved");
+        sneaky.put("invitedFriends", new ArrayList<>(List.of(other.name())));
+        sneaky.put("inviteStatuses", Map.of(other.name(), "accepted"));
+        String sneakyId = (String) sneaky.get("id");
+        ok(postJson(friend, "/calendar/create-event", sneaky));
+        JsonNode added = find(events(owner), sneakyId);
+        assertThat(added.get("status").asText()).isEqualTo("pending");
+        assertThat(added.get("eventType").asText()).isEqualTo("user");
+        assertThat(added.get("invitedFriends").size()).isZero();
+        assertThat(find(events(other), sneakyId)).isNull();
+
+        // the owner's own event can't be replaced by reusing its id
+        Map<String, Object> mine = event(owner.name(), "Dentist");
+        String mineId = (String) mine.get("id");
+        ok(postJson(owner, "/calendar/create-event", mine));
+        Map<String, Object> overwrite = event(owner.name(), "Cancelled!");
+        overwrite.put("id", mineId);
+        overwrite.put("addedBy", friend.name());
+        call(postJson(friend, "/calendar/create-event", overwrite), 403);
+        assertThat(find(events(owner), mineId).get("title").asText()).isEqualTo("Dentist");
+
+        // re-sending their own suggestion still just updates it
+        sneaky.put("title", "Study group");
+        ok(postJson(friend, "/calendar/create-event", sneaky));
+        assertThat(find(events(owner), sneakyId).get("title").asText()).isEqualTo("Study group");
+    }
+
+    @Test
     @DisplayName("Rejecting a friend's suggested event removes it")
     void rejectSuggestedEvent() throws Exception {
         User owner = newUser();

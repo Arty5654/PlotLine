@@ -46,7 +46,8 @@ public class WatchlistController {
             }
             return ResponseEntity.ok("Added to watchlist.");
         } catch (Exception e) {
-            return ResponseEntity.status(500).body("Error adding to watchlist: " + e.getMessage());
+            org.slf4j.LoggerFactory.getLogger(getClass()).error("Request failed", e);
+            return ResponseEntity.status(500).body("Error adding to watchlist.");
         }
     }
 
@@ -60,7 +61,8 @@ public class WatchlistController {
             }
             return ResponseEntity.ok("Removed from watchlist.");
         } catch (Exception e) {
-            return ResponseEntity.status(500).body("Error removing from watchlist: " + e.getMessage());
+            org.slf4j.LoggerFactory.getLogger(getClass()).error("Request failed", e);
+            return ResponseEntity.status(500).body("Error removing from watchlist.");
         }
     }
 

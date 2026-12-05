@@ -197,7 +197,7 @@ public class OpenAIService {
       return content;
     } catch (Exception e) {
       log.error("analyzeReceiptFromImage failed", e);
-      return "{\"error\": \"" + e.getMessage().replace("\"", "'") + "\"}";
+      return "{\"error\": \"" + com.plotline.backend.util.ErrorMessages.GENERIC + "\"}";
     }
   }
 
@@ -609,7 +609,7 @@ public class OpenAIService {
         return "{\"incompatible\": true, \"reason\": \"Service Error: Unable to process the meal request\"}";
     } catch (Exception e) {
         log.error("generateGroceryListFromMeal failed", e);
-        return "{\"incompatible\": true, \"reason\": \"Service Error: " + e.getMessage() + "\"}";
+        return "{\"incompatible\": true, \"reason\": \"Couldn't check this right now. Please try again.\"}";
     }
   }
 
@@ -728,7 +728,7 @@ public class OpenAIService {
         return "{\"incompatible\": true, \"reason\": \"Service Error: Unable to process the meal request\"}";
     } catch (Exception e) {
         log.error("generateMealFromGroceryList failed", e);
-        return "{\"incompatible\": true, \"reason\": \"Service Error: " + e.getMessage() + "\"}";
+        return "{\"incompatible\": true, \"reason\": \"Couldn't check this right now. Please try again.\"}";
     }
   }
 
@@ -783,7 +783,7 @@ public class OpenAIService {
     } catch (Exception e) {
       log.error("ratePortfolio failed", e);
       log.error("ratePortfolio failed: {}: {}", e.getClass().getName(), e.getMessage());
-      return "{\"error\": \"" + e.getClass().getSimpleName() + ": " + e.getMessage().replace("\"", "'") + "\"}";
+      return "{\"error\": \"" + com.plotline.backend.util.ErrorMessages.GENERIC + "\"}";
     }
   }
 
@@ -883,7 +883,7 @@ public class OpenAIService {
             return "{\"error\": true, \"message\": \"Service Error: Unable to generate grocery list from goal\"}";
         } catch (Exception e) {
             log.error("0 failed", e);
-            return "{\"error\": true, \"message\": \"Service Error: " + e.getMessage() + "\"}";
+            return "{\"error\": true, \"message\": \"" + com.plotline.backend.util.ErrorMessages.GENERIC + "\"}";
         }
     }
 }

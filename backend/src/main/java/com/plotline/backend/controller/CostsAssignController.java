@@ -54,7 +54,7 @@ public class CostsAssignController {
       return ResponseEntity.ok(Map.of("ok", true, "days", dayMap.keySet()));
     } catch (Exception ex) {
       log.error("assign failed", ex);
-      return ResponseEntity.status(500).body(Map.of("error", ex.getMessage()));
+      return ResponseEntity.status(500).body(Map.of("error", com.plotline.backend.util.ErrorMessages.GENERIC));
     }
   }
 

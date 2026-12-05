@@ -115,7 +115,8 @@ public class BudgetController {
 
             return ResponseEntity.ok("Budget data saved successfully.");
         } catch (Exception e) {
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body("Error saving budget: " + e.getMessage());
+            org.slf4j.LoggerFactory.getLogger(getClass()).error("Request failed", e);
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body("Error saving budget.");
         }
     }
 
@@ -176,7 +177,8 @@ public class BudgetController {
             s3Service.deleteFile(key);
             return ResponseEntity.ok("Budget data deleted successfully.");
         } catch (Exception e) {
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body("Error deleting budget: " + e.getMessage());
+            org.slf4j.LoggerFactory.getLogger(getClass()).error("Request failed", e);
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body("Error deleting budget.");
         }
     }
 

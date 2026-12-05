@@ -19,7 +19,6 @@ import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/goals")
-@CrossOrigin(origins = "*") // Allow frontend requests
 public class WeeklyGoalsController {
 
   @Autowired

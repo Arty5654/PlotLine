@@ -35,7 +35,7 @@ class GroceryListServiceTest {
     /** No-op UserProfileService stub so trophy hooks don't touch storage (avoids Mockito). */
     private static class NoOpUserProfileService extends UserProfileService {
         NoOpUserProfileService(InMemoryS3Client s3) {
-            super(s3, null);
+            super(s3, null, new ProfilePhotoStore(s3, null));
         }
         @Override
         public java.util.List<Trophy> incrementTrophy(String username, String trophyId, int amount) {

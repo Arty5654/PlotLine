@@ -16,10 +16,10 @@ import io.github.cdimascio.dotenv.Dotenv;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
@@ -59,15 +59,15 @@ class FullStackAuthFlowTest {
     }
 
     // these build their own AWS/Twilio/Plaid clients, so keep them out of the test
-    @MockBean private TokenStore tokenStore;
-    @MockBean private PlaidCursorStore plaidCursorStore;
-    @MockBean private UserCategoryStore userCategoryStore;
-    @MockBean private S3Service s3Service;
-    @MockBean private FriendsFeedService friendsFeedService;
-    @MockBean private SmsService smsService;
-    @MockBean private WeeklyGoalsService weeklyGoalsService;
-    @MockBean private LongTermGoalsService longTermGoalsService;
-    @MockBean private PlaidApi plaidApi;
+    @MockitoBean private TokenStore tokenStore;
+    @MockitoBean private PlaidCursorStore plaidCursorStore;
+    @MockitoBean private UserCategoryStore userCategoryStore;
+    @MockitoBean private S3Service s3Service;
+    @MockitoBean private FriendsFeedService friendsFeedService;
+    @MockitoBean private SmsService smsService;
+    @MockitoBean private WeeklyGoalsService weeklyGoalsService;
+    @MockitoBean private LongTermGoalsService longTermGoalsService;
+    @MockitoBean private PlaidApi plaidApi;
 
     @Autowired private MockMvc mockMvc;
     @Autowired private com.plotline.backend.service.AuthService authService;
@@ -102,7 +102,7 @@ class FullStackAuthFlowTest {
         JsonNode response = call(withKey(post("/auth/signup")).contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsString(Map.of("username", username, "email", email,
                         "phone", "5555550123", "password", "Password1", "acceptedTerms", true))), 200);
-        assertThat(response.get("success").asBoolean()).as("sign up %s", username).isTrue();
+        assertThat(response.get("success").asBoolean()).as("sign up %s: %s", username, response).isTrue();
         return response.get("token").asText();
     }
 
@@ -181,6 +181,74 @@ class FullStackAuthFlowTest {
         markPhoneVerified("alice");
         call(as(newAlice, get("/friends/get-friends").param("username", "alice")), 200);
         call(as(aliceFresh, get("/friends/get-friends").param("username", "alice")), 401);
+    }
+
+    private String signIn(String username, String password) throws Exception {
+        JsonNode response = call(withKey(post("/auth/signin")).contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(Map.of("username", username, "password", password))), 200);
+        assertThat(response.get("success").asBoolean()).as("sign in %s", username).isTrue();
+        return response.get("token").asText();
+    }
+
+    private void works(String token, String username) throws Exception {
+        call(as(token, get("/friends/get-friends").param("username", username)), 200);
+    }
+
+    private void signedOut(String token, String username) throws Exception {
+        call(as(token, get("/friends/get-friends").param("username", username)), 401);
+        call(as(token, post("/auth/refresh")), 401); // and can't be swapped for a fresh one
+    }
+
+    @Test
+    @DisplayName("Signing out, a new password and \"Sign out everywhere\" stop old login tokens")
+    void oldTokensStopWorking() throws Exception {
+        String phone = signUp("hank", "hank@mail.com");
+        markPhoneVerified("hank");
+        String ipad = signIn("hank", "Password1");
+        String laptop = signIn("hank", "Password1");
+
+        // signing out on the phone: only the phone's token stops working
+        JsonNode out = call(as(phone, post("/auth/sign-out")), 200);
+        assertThat(out.get("success").asBoolean()).isTrue();
+        signedOut(phone, "hank");
+        works(ipad, "hank");
+        works(laptop, "hank");
+
+        // a new password signs out every device; the one that changed it gets a fresh token
+        JsonNode changed = call(json(ipad, post("/auth/change-password"),
+                Map.of("username", "hank", "oldPassword", "Password1", "newPassword", "Password2")), 200);
+        assertThat(changed.get("success").asBoolean()).isTrue();
+        String ipadFresh = changed.get("token").asText();
+        signedOut(ipad, "hank");
+        signedOut(laptop, "hank");
+        works(ipadFresh, "hank");
+
+        // "Sign out everywhere": every token stops, this device's too; signing in again works
+        String laptopAgain = signIn("hank", "Password2");
+        JsonNode everywhere = call(as(ipadFresh, post("/auth/sign-out-everywhere")), 200);
+        assertThat(everywhere.get("success").asBoolean()).isTrue();
+        signedOut(ipadFresh, "hank");
+        signedOut(laptopAgain, "hank");
+        String afterwards = signIn("hank", "Password2");
+        works(afterwards, "hank");
+
+        // resetting a forgotten password with a texted code signs out every device too
+        when(smsService.verifyCode(anyString(), anyString(), anyString())).thenReturn(true);
+        JsonNode reset = call(withKey(post("/auth/change-password-code")).contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(Map.of("username", "hank", "code", "123456", "newPassword", "Password3"))), 200);
+        assertThat(reset.get("success").asBoolean()).isTrue();
+        signedOut(afterwards, "hank");
+        works(reset.get("token").asText(), "hank");
+        works(signIn("hank", "Password3"), "hank");
+    }
+
+    @Test
+    @DisplayName("An account still finishing setup can sign out")
+    void signOutDuringSetup() throws Exception {
+        String token = signUp("ivy", "ivy@mail.com"); // phone not verified yet
+        call(as(token, get("/friends/get-friends").param("username", "ivy")), 403);
+        call(as(token, post("/auth/sign-out")), 200);
+        call(as(token, post("/auth/refresh")), 401);
     }
 
     @Test

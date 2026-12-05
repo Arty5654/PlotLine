@@ -61,7 +61,7 @@ class ProfileFeatureTest extends FeatureTestBase {
         String before = ok(getAs(me, "/profile/get-profile-pic").param("username", me.name())).get("profilePicUrl").asText();
         assertThat(before).contains(me.name()).doesNotContain("?v="); // none yet
 
-        MockMultipartFile image = new MockMultipartFile("file", "me.jpg", "image/jpeg", new byte[]{1, 2, 3});
+        MockMultipartFile image = new MockMultipartFile("file", "me.jpg", "image/jpeg", picture("jpeg", 200, 200));
         String first = call(as(me, multipart("/profile/upload-profile-pic").file(image).param("username", me.name())), 200).asText();
         assertThat(first).startsWith(before + "?v=");
         String fetched = ok(getAs(me, "/profile/get-profile-pic").param("username", me.name())).get("profilePicUrl").asText();
@@ -78,6 +78,49 @@ class ProfileFeatureTest extends FeatureTestBase {
         // the same picture whatever the capitalization of the username
         String upper = ok(getAs(me, "/profile/get-profile-pic").param("username", me.name().toUpperCase())).get("profilePicUrl").asText();
         assertThat(upper).isEqualTo(changed);
+    }
+
+    // a real picture of the given format and size
+    private static byte[] picture(String format, int width, int height) throws Exception {
+        java.awt.image.BufferedImage image = new java.awt.image.BufferedImage(width, height, java.awt.image.BufferedImage.TYPE_INT_RGB);
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(image, format, out);
+        return out.toByteArray();
+    }
+
+    private byte[] storedPicture(User user) {
+        String key = "users/" + user.name().toLowerCase() + "/profile_pictures/" + user.name().toLowerCase() + ".jpg";
+        return s3.getObjectAsBytes(b -> b.bucket("plotline-database-bucket").key(key)).asByteArray();
+    }
+
+    @Test
+    @DisplayName("Profile picture: only real photos are saved, always as a plain JPEG")
+    void profilePictureMustBeAPhoto() throws Exception {
+        User me = newUser();
+        String key = "users/" + me.name().toLowerCase() + "/profile_pictures/" + me.name().toLowerCase() + ".jpg";
+
+        // a web page sent as a "picture" is refused and nothing is saved
+        MockMultipartFile page = new MockMultipartFile("file", "me.jpg", "image/jpeg",
+                "<html><body><form>Sign in</form></body></html>".getBytes());
+        call(as(me, multipart("/profile/upload-profile-pic").file(page).param("username", me.name())), 400);
+        assertThat(((InMemoryS3Client) s3).contains(key)).isFalse();
+
+        // a GIF isn't accepted either, nor a picture too large to open safely
+        MockMultipartFile gif = new MockMultipartFile("file", "me.gif", "image/gif", picture("gif", 20, 20));
+        call(as(me, multipart("/profile/upload-profile-pic").file(gif).param("username", me.name())), 400);
+        MockMultipartFile huge = new MockMultipartFile("file", "me.png", "image/png", picture("png", 5000, 10));
+        call(as(me, multipart("/profile/upload-profile-pic").file(huge).param("username", me.name())), 400);
+        assertThat(((InMemoryS3Client) s3).contains(key)).isFalse();
+
+        // a real PNG, whatever type the upload claims, is saved as a JPEG
+        MockMultipartFile png = new MockMultipartFile("file", "me.html", "text/html", picture("png", 64, 48));
+        call(as(me, multipart("/profile/upload-profile-pic").file(png).param("username", me.name())), 200);
+        byte[] saved = storedPicture(me);
+        assertThat(saved[0] & 0xFF).isEqualTo(0xFF); // JPEG files start FF D8
+        assertThat(saved[1] & 0xFF).isEqualTo(0xD8);
+        java.awt.image.BufferedImage back = javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(saved));
+        assertThat(back.getWidth()).isEqualTo(64);
+        assertThat(back.getHeight()).isEqualTo(48);
     }
 
     @Test

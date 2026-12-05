@@ -69,6 +69,10 @@ public class AccountDeletionService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private ChatMessageService chatMessageService;
 
+    // their profile picture, which may be in the photo bucket (optional, like the chat service above)
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ProfilePhotoStore profilePhotos;
+
     public AccountDeletionService(S3Client s3Client, AuthService authService, AppleSignInService appleSignInService,
                                   AppleTokenRevoker appleTokenRevoker, FriendsService friendsService,
                                   FriendsFeedService friendsFeedService, GroceryListService groceryListService,
@@ -191,6 +195,7 @@ public class AccountDeletionService {
             deletePrefix("chat-messages/" + user + "/");   // the old copies
             if (chatMessageService != null) chatMessageService.deleteAllBy(user);
             deletePrefix("users/" + user + "/", "users/" + user + "/account.json");
+            if (profilePhotos != null) profilePhotos.delete(user);
         } catch (Exception e) {
             log.error("deleteAccount failed", e);
             return fail("Couldn't delete your data. Please try again.");

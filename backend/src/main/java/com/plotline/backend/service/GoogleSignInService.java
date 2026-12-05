@@ -31,6 +31,8 @@ public class GoogleSignInService {
         this.verifier = verifier;
     }
 
+    static final String EMAIL_NOT_VERIFIED = "Your Google account's email isn't verified yet. Verify it with Google, then try again.";
+
     public AuthResponse signIn(GoogleSigninRequest request) {
         GoogleIdentity identity;
         try {
@@ -45,6 +47,10 @@ public class GoogleSignInService {
         String email = authService.normalizeEmail(identity.email());
         if (email.isBlank() || !email.contains("@")) {
             return fail("Email not available from Google");
+        }
+        // accounts are matched and created by email, so it has to be one Google has confirmed they own
+        if (!identity.emailVerified()) {
+            return fail(EMAIL_NOT_VERIFIED);
         }
 
         try {

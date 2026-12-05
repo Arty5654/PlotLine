@@ -44,7 +44,7 @@ struct BudgetProvider: AppIntentTimelineProvider {
         let username = defaults.string(forKey: WidgetKey.username) ?? ""
         let baseURL  = defaults.string(forKey: WidgetKey.baseURL)  ?? ""
         let apiKey   = defaults.string(forKey: WidgetKey.apiKey)   ?? ""
-        let token    = defaults.string(forKey: WidgetKey.authToken) ?? ""
+        let token    = WidgetToken.load() ?? ""
         guard !username.isEmpty, !baseURL.isEmpty, !token.isEmpty else { return nil }
 
         let now = Date()

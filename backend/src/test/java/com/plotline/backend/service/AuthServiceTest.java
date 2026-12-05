@@ -224,6 +224,24 @@ class AuthServiceTest {
     }
 
     @Test
+    @DisplayName("Forgot-password doesn't say how an account signs in until the texted code checks out")
+    void resetChecksCodeBeforeSayingSignInType() throws Exception {
+        SmsService sms = org.mockito.Mockito.mock(SmsService.class);
+        AuthService withSms = new AuthService(s3, sms, "test-jwt-secret",
+                new AccountDirectory(new JdbcTemplate(TestDatabase.newDatabase())));
+        createLegacyGoogleUser("googler");
+
+        org.mockito.Mockito.when(sms.verifyCode(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq("000000"),
+                org.mockito.ArgumentMatchers.any())).thenReturn(false);
+        assertThat(withSms.changeUserPassword("googler", "", "NewPass1", "000000")).isEqualTo("Invalid OTP Code");
+
+        org.mockito.Mockito.when(sms.verifyCode(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq("123456"),
+                org.mockito.ArgumentMatchers.any())).thenReturn(true);
+        assertThat(withSms.changeUserPassword("googler", "", "NewPass1", "123456"))
+                .isEqualTo("This account signs in with Google and doesn't have a password.");
+    }
+
+    @Test
     @DisplayName("Password change is saved to the real account even when the username is typed in different case")
     void changePasswordUsesStoredKey() {
         authService.createUser("555", "me@mail.com", "Mixed", "Mixed", "Password1", false);

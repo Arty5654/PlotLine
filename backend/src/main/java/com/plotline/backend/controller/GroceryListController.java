@@ -61,7 +61,7 @@ public class GroceryListController {
             return ResponseEntity.badRequest().body("Error: " + e.getMessage());
         } catch (IOException e) {
             log.error("createGroceryList failed", e);
-            return ResponseEntity.status(500).body("Error saving grocery list: " + e.getMessage());
+            return ResponseEntity.status(500).body("Error saving grocery list.");
         }
     }
 
@@ -167,7 +167,8 @@ public class GroceryListController {
             return ResponseEntity.ok("Grocery list archived successfully at: " + result);
         } catch (IOException e) {
             // Handle any IO exceptions, e.g., if there's a problem interacting with S3
-            return ResponseEntity.status(HttpStatus.SC_INTERNAL_SERVER_ERROR).body("Failed to archive grocery list: " + e.getMessage());
+            org.slf4j.LoggerFactory.getLogger(getClass()).error("Request failed", e);
+            return ResponseEntity.status(HttpStatus.SC_INTERNAL_SERVER_ERROR).body("Failed to archive grocery list.");
         }
     }
 
@@ -192,7 +193,8 @@ public class GroceryListController {
             groceryListService.deleteArchivedGroceryList(username, listId);
             return ResponseEntity.ok("Archived grocery list deleted.");
         } catch (Exception e) {
-            return ResponseEntity.status(500).body("Error deleting archived list: " + e.getMessage());
+            org.slf4j.LoggerFactory.getLogger(getClass()).error("Request failed", e);
+            return ResponseEntity.status(500).body("Error deleting archived list.");
         }
     }
 
@@ -203,7 +205,8 @@ public class GroceryListController {
             groceryListService.deleteAllArchivedGroceryLists(username);
             return ResponseEntity.ok("All archived grocery lists deleted.");
         } catch (Exception e) {
-            return ResponseEntity.status(500).body("Error deleting archived lists: " + e.getMessage());
+            org.slf4j.LoggerFactory.getLogger(getClass()).error("Request failed", e);
+            return ResponseEntity.status(500).body("Error deleting archived lists.");
         }
     }
 
@@ -222,7 +225,8 @@ public class GroceryListController {
             return ResponseEntity.ok("Grocery list restored successfully at: " + result);
         } catch (IOException e) {
             // Handle any IO exceptions, e.g., if there's a problem interacting with S3
-            return ResponseEntity.status(HttpStatus.SC_INTERNAL_SERVER_ERROR).body("Failed to restore grocery list: " + e.getMessage());
+            org.slf4j.LoggerFactory.getLogger(getClass()).error("Request failed", e);
+            return ResponseEntity.status(HttpStatus.SC_INTERNAL_SERVER_ERROR).body("Failed to restore grocery list.");
         }
     }
 
@@ -287,7 +291,8 @@ public class GroceryListController {
             try {
                 rootNode = mapper.readTree(rawResponse);
             } catch (Exception e) {
-                return ResponseEntity.status(500).body("Invalid response from AI service: " + e.getMessage());
+                org.slf4j.LoggerFactory.getLogger(getClass()).error("Request failed", e);
+                return ResponseEntity.status(500).body("Invalid response from AI service.");
             }
 
             // Case 1: Meal is incompatible with dietary restrictions
@@ -329,7 +334,7 @@ public class GroceryListController {
 
         } catch (Exception e) {
             log.error("generateListFromMeal failed", e);
-            return ResponseEntity.status(500).body("Error generating grocery list from meal: " + e.getMessage());
+            return ResponseEntity.status(500).body("Error generating grocery list from meal.");
         }
     }
 
@@ -364,7 +369,7 @@ public class GroceryListController {
 
         } catch (Exception e) {
             log.error("generateMealFromList failed", e);
-            return ResponseEntity.status(500).body("Error generating meal from list: " + e.getMessage());
+            return ResponseEntity.status(500).body("Error generating meal from list.");
         }
     }
 
@@ -414,7 +419,7 @@ public class GroceryListController {
             return ResponseEntity.badRequest().body(e.getMessage());
         } catch (Exception e) {
             log.error("shareGroceryList failed", e);
-            return ResponseEntity.status(500).body("Error sharing grocery list: " + e.getMessage());
+            return ResponseEntity.status(500).body("Error sharing grocery list.");
         }
     }
 
@@ -426,7 +431,7 @@ public class GroceryListController {
             return ResponseEntity.ok(invites);
         } catch (Exception e) {
             log.error("getPendingGroceryInvites failed", e);
-            return ResponseEntity.status(500).body("Error fetching invites: " + e.getMessage());
+            return ResponseEntity.status(500).body("Error fetching invites.");
         }
     }
 
@@ -447,7 +452,7 @@ public class GroceryListController {
                 : ResponseEntity.badRequest().body("Only the list owner can remove members.");
         } catch (Exception e) {
             log.error("unshareGroceryList failed", e);
-            return ResponseEntity.status(500).body("Error removing member: " + e.getMessage());
+            return ResponseEntity.status(500).body("Error removing member.");
         }
     }
 
@@ -466,7 +471,7 @@ public class GroceryListController {
             return ResponseEntity.ok(accept ? "List added to your active lists." : "Invite declined.");
         } catch (Exception e) {
             log.error("respondToGroceryShare failed", e);
-            return ResponseEntity.status(500).body("Error responding to invite: " + e.getMessage());
+            return ResponseEntity.status(500).body("Error responding to invite.");
         }
     }
 
@@ -509,7 +514,7 @@ public class GroceryListController {
             return ResponseEntity.ok(mapper.writeValueAsString(response));
         } catch (Exception e) {
             log.error("generateListFromGoal failed", e);
-            return ResponseEntity.status(500).body("Error generating grocery list from goal: " + e.getMessage());
+            return ResponseEntity.status(500).body("Error generating grocery list from goal.");
         }
     }
 }

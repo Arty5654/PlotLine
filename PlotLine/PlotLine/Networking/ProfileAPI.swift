@@ -103,10 +103,21 @@ struct ProfileAPI {
     }
 
     
+    /// the picture with its pixels the right way up (a photo can be stored sideways plus a "rotate me" tag)
+    static func upright(_ image: UIImage) -> UIImage {
+        guard image.imageOrientation != .up else { return image }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = image.scale
+        return UIGraphicsImageRenderer(size: image.size, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: image.size))
+        }
+    }
+
     /// saves the picture and returns its new address (which changes with every new picture)
     static func uploadProfilePicture(image: UIImage, username: String) async throws -> String {
         // a profile picture is shown small: 1024 px uploads in a moment instead of several MB
-        guard let imageData = NutritionAPI.resized(image, maxSide: 1024).jpegData(compressionQuality: 0.8) else {
+        // drawn upright first: the server re-saves the picture as a plain JPEG, which keeps no rotation tag
+        guard let imageData = upright(NutritionAPI.resized(image, maxSide: 1024)).jpegData(compressionQuality: 0.8) else {
             throw URLError(.badURL)
         }
 

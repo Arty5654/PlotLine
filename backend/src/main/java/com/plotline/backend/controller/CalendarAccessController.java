@@ -29,7 +29,7 @@ public class CalendarAccessController {
             );
             return ResponseEntity.ok(invite);
         } catch (Exception e) {
-            return ResponseEntity.badRequest().body(e.getMessage());
+            return ResponseEntity.badRequest().body(com.plotline.backend.util.ErrorMessages.forApp(e));
         }
     }
 
@@ -43,7 +43,7 @@ public class CalendarAccessController {
             );
             return ok ? ResponseEntity.ok("Success") : ResponseEntity.badRequest().body("Invite not found");
         } catch (Exception e) {
-            return ResponseEntity.badRequest().body(e.getMessage());
+            return ResponseEntity.badRequest().body(com.plotline.backend.util.ErrorMessages.forApp(e));
         }
     }
 
@@ -54,7 +54,7 @@ public class CalendarAccessController {
             CalendarAccessData data = calendarAccessService.getAccessData(username);
             return ResponseEntity.ok(data);
         } catch (Exception e) {
-            return ResponseEntity.badRequest().body(e.getMessage());
+            return ResponseEntity.badRequest().body(com.plotline.backend.util.ErrorMessages.forApp(e));
         }
     }
 
@@ -70,7 +70,7 @@ public class CalendarAccessController {
             List<EventDto> shared = calendarAccessService.getSharedEvents(ownerUsername, requesterUsername, ownerEvents);
             return ResponseEntity.ok(shared);
         } catch (Exception e) {
-            return ResponseEntity.badRequest().body(e.getMessage());
+            return ResponseEntity.badRequest().body(com.plotline.backend.util.ErrorMessages.forApp(e));
         }
     }
 
@@ -82,7 +82,7 @@ public class CalendarAccessController {
             boolean ok = calendarAccessService.approveEvent(req.getOwnerUsername(), req.getEventId());
             return ok ? ResponseEntity.ok("Approved") : ResponseEntity.badRequest().body("Event not found");
         } catch (Exception e) {
-            return ResponseEntity.badRequest().body(e.getMessage());
+            return ResponseEntity.badRequest().body(com.plotline.backend.util.ErrorMessages.forApp(e));
         }
     }
 
@@ -94,7 +94,7 @@ public class CalendarAccessController {
             boolean ok = calendarAccessService.rejectEvent(req.getOwnerUsername(), req.getEventId());
             return ok ? ResponseEntity.ok("Rejected") : ResponseEntity.badRequest().body("Event not found or not pending");
         } catch (Exception e) {
-            return ResponseEntity.badRequest().body(e.getMessage());
+            return ResponseEntity.badRequest().body(com.plotline.backend.util.ErrorMessages.forApp(e));
         }
     }
 
@@ -108,7 +108,7 @@ public class CalendarAccessController {
             );
             return ok ? ResponseEntity.ok("Access revoked") : ResponseEntity.badRequest().body("Failed");
         } catch (Exception e) {
-            return ResponseEntity.badRequest().body(e.getMessage());
+            return ResponseEntity.badRequest().body(com.plotline.backend.util.ErrorMessages.forApp(e));
         }
     }
 }

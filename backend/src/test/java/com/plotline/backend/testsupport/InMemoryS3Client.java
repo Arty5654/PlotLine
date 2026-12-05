@@ -56,6 +56,24 @@ public class InMemoryS3Client implements S3Client {
         return store.containsKey(key);
     }
 
+    // Objects in the data bucket are stored under their key (what every test expects); objects in any
+    // other bucket (the profile photo bucket) under "<bucket>::<key>", so the two stay apart.
+    private static final String DATA_BUCKET = "plotline-database-bucket";
+    private final Map<String, software.amazon.awssdk.services.s3.model.ObjectCannedACL> acls = new ConcurrentHashMap<>();
+
+    private static String id(String bucket, String key) {
+        return bucket == null || bucket.equals(DATA_BUCKET) ? key : bucket + "::" + key;
+    }
+
+    public boolean contains(String bucket, String key) {
+        return store.containsKey(id(bucket, key));
+    }
+
+    /** the canned ACL an object was saved with (e.g. PUBLIC_READ), or null */
+    public software.amazon.awssdk.services.s3.model.ObjectCannedACL acl(String bucket, String key) {
+        return acls.get(id(bucket, key));
+    }
+
     public int objectCount() {
         return store.size();
     }
@@ -104,8 +122,10 @@ public class InMemoryS3Client implements S3Client {
             if (declared != null && declared >= 0 && declared < data.length) {
                 data = java.util.Arrays.copyOf(data, declared.intValue());
             }
-            store.put(request.key(), data);
-            lastModified.put(request.key(), Instant.now());
+            String id = id(request.bucket(), request.key());
+            store.put(id, data);
+            lastModified.put(id, Instant.now());
+            if (request.acl() != null) acls.put(id, request.acl()); else acls.remove(id);
             return PutObjectResponse.builder().build();
         } catch (Exception e) {
             throw SdkClientException.create("in-memory putObject failed", e);
@@ -115,7 +135,7 @@ public class InMemoryS3Client implements S3Client {
     @Override
     public <ReturnT> ReturnT getObject(GetObjectRequest request,
             ResponseTransformer<GetObjectResponse, ReturnT> transformer) {
-        byte[] data = store.get(request.key());
+        byte[] data = store.get(id(request.bucket(), request.key()));
         if (data == null) {
             throw noSuchKey(request.key());
         }
@@ -131,19 +151,23 @@ public class InMemoryS3Client implements S3Client {
 
     @Override
     public DeleteObjectResponse deleteObject(DeleteObjectRequest request) {
-        store.remove(request.key());
-        lastModified.remove(request.key());
+        String id = id(request.bucket(), request.key());
+        store.remove(id);
+        lastModified.remove(id);
+        acls.remove(id);
         return DeleteObjectResponse.builder().build();
     }
 
     @Override
     public ListObjectsV2Response listObjectsV2(ListObjectsV2Request request) {
-        String prefix = request.prefix() == null ? "" : request.prefix();
+        String prefix = id(request.bucket(), request.prefix() == null ? "" : request.prefix());
         List<S3Object> contents = new ArrayList<>();
         for (Map.Entry<String, byte[]> entry : store.entrySet()) {
-            if (entry.getKey().startsWith(prefix)) {
+            boolean otherBucket = entry.getKey().contains("::");
+            boolean dataBucket = request.bucket() == null || request.bucket().equals(DATA_BUCKET);
+            if (entry.getKey().startsWith(prefix) && (!dataBucket || !otherBucket)) {
                 contents.add(S3Object.builder()
-                        .key(entry.getKey())
+                        .key(entry.getKey().substring(entry.getKey().indexOf("::") < 0 ? 0 : entry.getKey().indexOf("::") + 2))
                         .size((long) entry.getValue().length)
                         .lastModified(lastModified.getOrDefault(entry.getKey(), Instant.now()))
                         .build());
@@ -158,11 +182,12 @@ public class InMemoryS3Client implements S3Client {
 
     @Override
     public HeadObjectResponse headObject(HeadObjectRequest request) {
-        byte[] data = store.get(request.key());
+        String id = id(request.bucket(), request.key());
+        byte[] data = store.get(id);
         if (data == null) {
             throw noSuchKey(request.key());
         }
         return HeadObjectResponse.builder().contentLength((long) data.length)
-                .lastModified(lastModified.get(request.key())).build();
+                .lastModified(lastModified.get(id)).build();
     }
 }

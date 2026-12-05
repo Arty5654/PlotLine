@@ -29,11 +29,13 @@ public final class PublicEndpoints {
     );
 
     // what an account can still reach while it owes a setup step (accepting the terms or
-    // verifying a phone): finishing that step, refreshing its session, or deleting itself
+    // verifying a phone): finishing that step, refreshing its session, signing out, or deleting itself
     private static final Set<String> SETUP_POSTS = Set.of(
             "/auth/refresh",
             "/auth/accept-terms",
             "/auth/delete-account",
+            "/auth/sign-out",
+            "/auth/sign-out-everywhere",
             "/sms/verify-code"
     );
 

@@ -26,6 +26,8 @@ struct ProfileView: View {
     
     @State private var showingTrophyHall = false
     @State private var showingDeleteAccount = false
+    @State private var confirmingSignOutEverywhere = false
+    @State private var signOutEverywhereError: String?
     @State private var legalPage: LegalPage?
 
     @EnvironmentObject var session: AuthViewModel
@@ -68,6 +70,10 @@ struct ProfileView: View {
                             Divider().padding(.leading, 42)
                             NavigationLink(destination: PaymentView()) {
                                 PLRow(icon: "creditcard.fill", tint: PLColor.accent, title: "Membership & Billing")
+                            }
+                            Divider().padding(.leading, 42)
+                            NavigationLink(destination: LinkedBanksView()) {
+                                PLRow(icon: "building.columns.fill", tint: .green, title: "Linked Banks & Cards")
                             }
                             Divider().padding(.leading, 42)
                             Button { showingChangePasswordSheet = true } label: {
@@ -122,6 +128,12 @@ struct ProfileView: View {
                         }
                         .buttonStyle(OutlineButton(tint: PLColor.danger))
 
+                        Button("Sign Out of All Devices") {
+                            confirmingSignOutEverywhere = true
+                        }
+                        .font(.footnote.weight(.semibold))
+                        .foregroundColor(PLColor.danger)
+
                         Button("Delete Account") {
                             showingDeleteAccount = true
                         }
@@ -148,6 +160,27 @@ struct ProfileView: View {
         }
         .sheet(isPresented: $showingChangePasswordSheet) {
             ChangePasswordModalView(isPresented: $showingChangePasswordSheet)
+                .environmentObject(session)
+        }
+        .confirmationDialog("Sign out of all devices?", isPresented: $confirmingSignOutEverywhere, titleVisibility: .visible) {
+            Button("Sign Out Everywhere", role: .destructive) {
+                Task {
+                    if let error = await session.signOutEverywhere() {
+                        signOutEverywhereError = error
+                    } else {
+                        dismiss()
+                    }
+                }
+            }
+            Button("Cancel", role: .cancel) { }
+        } message: {
+            Text("You'll be signed out of PlotLine on every phone and iPad, including this one. Use this if you lost a device or think someone else is signed in.")
+        }
+        .alert("Couldn't sign out everywhere", isPresented: Binding(get: { signOutEverywhereError != nil },
+                                                                    set: { if !$0 { signOutEverywhereError = nil } })) {
+            Button("OK", role: .cancel) { }
+        } message: {
+            Text(signOutEverywhereError ?? "")
         }
         .sheet(isPresented: $showingTrophyHall) {
             TrophyHallView(username: username)

@@ -21,7 +21,8 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * S3-backed TokenStore that persists Plaid access tokens.
- * Tokens survive backend restarts/redeployments.
+ * Tokens survive backend restarts/redeployments, and are saved encrypted (see TokenCipher):
+ * the cache and the files hold the saved form, and tokens are opened only when handed out.
  */
 @Component
 @Primary
@@ -33,22 +34,28 @@ public class S3TokenStore implements TokenStore {
     private static final String ACCOUNTS_PREFIX = "plaid/selected-accounts/";
 
     private final S3Client s3Client;
+    private final TokenCipher cipher;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
-    // In-memory cache to reduce S3 reads
+    // In-memory cache to reduce S3 reads (tokens in their saved, encrypted form)
     private final Map<String, Map<String, String>> tokenCache = new ConcurrentHashMap<>();
     private final Map<String, String> itemToUserCache = new ConcurrentHashMap<>();
     private final Map<String, Map<String, List<String>>> selectedAccountsCache = new ConcurrentHashMap<>();
 
-    public S3TokenStore(S3Client s3Client) {
+    public S3TokenStore(S3Client s3Client, TokenCipher cipher) {
         this.s3Client = s3Client; // shared client from AWSConfig
+        this.cipher = cipher;
         log.debug("S3TokenStore initialized - tokens will persist across restarts");
     }
 
     @Override
     public synchronized void saveAccessToken(String username, String itemId, String accessToken) {
-        // Update cache
-        tokenCache.computeIfAbsent(username, k -> new HashMap<>()).put(itemId, accessToken);
+        // load what's saved first, so writing back keeps the user's other banks and other users' items
+        storedTokens(username);
+        loadItemToUser();
+
+        tokenCache.computeIfAbsent(username, k -> new HashMap<>())
+            .put(itemId, cipher.seal(accessToken, username, itemId));
         itemToUserCache.put(itemId, username);
 
         // Persist to S3
@@ -61,9 +68,9 @@ public class S3TokenStore implements TokenStore {
     @Override
     public synchronized void removeItem(String username, String itemId) {
         // load what's saved first, so writing back keeps everything else
-        listAccessTokens(username);
+        storedTokens(username);
         getSelectedAccounts(username, itemId);
-        usernameForItem(itemId);
+        loadItemToUser();
 
         Map<String, String> tokens = tokenCache.get(username);
         if (tokens != null) tokens.remove(itemId);
@@ -92,30 +99,56 @@ public class S3TokenStore implements TokenStore {
 
     @Override
     public synchronized Map<String, String> listAccessTokens(String username) {
-        // Check cache first
-        if (tokenCache.containsKey(username)) {
-            return new HashMap<>(tokenCache.get(username));
-        }
+        Map<String, String> usable = new HashMap<>();
+        storedTokens(username).forEach((itemId, stored) -> {
+            String token = cipher.open(stored, username, itemId);
+            if (token != null) usable.put(itemId, token); // one that can't be opened stays saved as is
+        });
+        return usable;
+    }
 
-        // Load from S3
+    // the user's tokens as saved (itemId -> saved form), loading them from S3 the first time
+    private Map<String, String> storedTokens(String username) {
+        if (tokenCache.containsKey(username)) {
+            return tokenCache.get(username);
+        }
         try {
-            String key = TOKENS_PREFIX + username + ".json";
-            String json = readS3Object(key);
+            String json = readS3Object(TOKENS_PREFIX + username + ".json");
             if (json != null) {
-                Map<String, String> tokens = objectMapper.readValue(json,
-                    new TypeReference<Map<String, String>>() {});
-                tokenCache.put(username, new HashMap<>(tokens));
-                // Also update itemToUser cache
+                Map<String, String> tokens = new HashMap<>(objectMapper.readValue(json,
+                    new TypeReference<Map<String, String>>() {}));
+                tokenCache.put(username, tokens);
                 for (String itemId : tokens.keySet()) {
                     itemToUserCache.put(itemId, username);
                 }
-                return new HashMap<>(tokens);
+                encryptOldTokens(username, tokens);
+                return tokens;
             }
         } catch (Exception e) {
             log.error("Error loading tokens from S3 for user {}: {}", username, e.getMessage());
         }
-
         return Map.of();
+    }
+
+    // tokens saved before encryption are re-saved encrypted the first time they're read
+    private void encryptOldTokens(String username, Map<String, String> tokens) {
+        if (!cipher.hasKey() || tokens.values().stream().allMatch(TokenCipher::isSealed)) return;
+        tokens.replaceAll((itemId, stored) -> cipher.seal(stored, username, itemId));
+        persistTokens(username);
+        log.info("Encrypted saved Plaid tokens for {}", username);
+    }
+
+    // merges the saved item -> user list into the cache, so writing it back keeps everyone's items
+    private void loadItemToUser() {
+        try {
+            String json = readS3Object(TOKENS_PREFIX + "item-to-user.json");
+            if (json != null) {
+                Map<String, String> mapping = objectMapper.readValue(json, new TypeReference<Map<String, String>>() {});
+                mapping.forEach(itemToUserCache::putIfAbsent);
+            }
+        } catch (Exception e) {
+            log.error("Error loading item-to-user mapping: {}", e.getMessage());
+        }
     }
 
     @Override
@@ -181,18 +214,10 @@ public class S3TokenStore implements TokenStore {
 
     @Override
     public synchronized void deleteUser(String username) {
-        Map<String, String> tokens = listAccessTokens(username);
+        Map<String, String> tokens = new HashMap<>(storedTokens(username));
 
         // load the full item mapping first so persisting doesn't drop other users' entries
-        try {
-            String json = readS3Object(TOKENS_PREFIX + "item-to-user.json");
-            if (json != null) {
-                Map<String, String> mapping = objectMapper.readValue(json, new TypeReference<Map<String, String>>() {});
-                mapping.forEach(itemToUserCache::putIfAbsent);
-            }
-        } catch (Exception e) {
-            log.error("Error loading item-to-user mapping: {}", e.getMessage());
-        }
+        loadItemToUser();
         tokens.keySet().forEach(itemToUserCache::remove);
         itemToUserCache.values().removeIf(owner -> owner.equals(username));
         persistItemToUser();

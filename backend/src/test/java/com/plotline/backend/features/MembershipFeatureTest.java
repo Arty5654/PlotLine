@@ -17,7 +17,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.http.MediaType;
 
 import java.time.Duration;
@@ -40,7 +40,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
         "plotline.membership.lifetime-accounts=0", "plotline.membership.free-days=0"})
 class MembershipFeatureTest extends FeatureTestBase {
 
-    @MockBean private AppStoreVerifier appStoreVerifier;
+    @MockitoBean private AppStoreVerifier appStoreVerifier;
 
     private final Map<String, JWSTransactionDecodedPayload> signedTransactions = new HashMap<>();
     private final Map<String, JWSRenewalInfoDecodedPayload> signedRenewals = new HashMap<>();

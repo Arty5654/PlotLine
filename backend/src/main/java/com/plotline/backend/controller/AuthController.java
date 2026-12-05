@@ -205,7 +205,8 @@ public class AuthController {
         String result = authService.changeUserPassword(username, oldPassword, newPassword, "");
 
         if (result.equals("success")) {
-            return ResponseEntity.ok(new AuthResponse(true, null, null));
+            // the new password signed out every phone; this one gets a fresh login token
+            return ResponseEntity.ok(new AuthResponse(true, authService.generateToken(CurrentUser.require()), null));
         } else {
             return ResponseEntity.ok(new AuthResponse(false, null, result));
         }
@@ -224,10 +225,31 @@ public class AuthController {
         String result = authService.changeUserPassword(username, "", newPassword, code);
 
         if (result.equals("success")) {
-            return ResponseEntity.ok(new AuthResponse(true, null, null));
+            // the new password signed out every phone; the texted code proved it's them, so this one
+            // gets a fresh login token (changing it from Profile keeps them signed in)
+            return ResponseEntity.ok(new AuthResponse(true, authService.generateToken(username), null));
         } else {
             return ResponseEntity.ok(new AuthResponse(false, null, result));
         }
+    }
+
+    // signing out on this phone: its login token stops working (other phones stay signed in)
+    @PostMapping("/sign-out")
+    public ResponseEntity<AuthResponse> signOut(@RequestHeader(value = "Authorization", required = false) String authorization) {
+        String token = authorization != null && authorization.startsWith("Bearer ") ? authorization.substring(7).trim() : null;
+        if (token == null || !authService.signOutToken(CurrentUser.require(), token)) {
+            return ResponseEntity.ok(new AuthResponse(false, null, "Couldn't sign you out. Please try again."));
+        }
+        return ResponseEntity.ok(new AuthResponse(true, null, null));
+    }
+
+    // "Sign out everywhere": every login token so far stops working, this phone's included
+    @PostMapping("/sign-out-everywhere")
+    public ResponseEntity<AuthResponse> signOutEverywhere() {
+        if (!authService.signOutEverywhere(CurrentUser.require())) {
+            return ResponseEntity.ok(new AuthResponse(false, null, "Couldn't sign you out everywhere. Please try again."));
+        }
+        return ResponseEntity.ok(new AuthResponse(true, null, null));
     }
 
     @GetMapping("/user-exists")

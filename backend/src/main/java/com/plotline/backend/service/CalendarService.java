@@ -136,9 +136,13 @@ public class CalendarService {
                 boolean requiresApproval = calendarAccessService.requiresApproval(normUser, addedBy);
                 newEvent.setStatus(requiresApproval ? "pending" : "approved");
 
-                // Upsert by ID — prevents duplicates if published more than once
+                // Upsert by ID — prevents duplicates if published more than once. Only an event this
+                // friend added themselves: never one of the owner's, or another friend's
                 for (int i = 0; i < existingEvents.size(); i++) {
                     if (existingEvents.get(i).getId().equals(newEvent.getId())) {
+                        if (!addedBy.equalsIgnoreCase(String.valueOf(existingEvents.get(i).getAddedBy()))) {
+                            throw new com.plotline.backend.security.ForbiddenException("That event isn't yours to change.");
+                        }
                         existingEvents.set(i, newEvent);
                         saveEventsToS3(normUser, existingEvents);
                         return newEvent;

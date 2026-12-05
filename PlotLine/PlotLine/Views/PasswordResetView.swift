@@ -162,10 +162,10 @@ struct PasswordResetView: View {
         Task {
             defer { isWorking = false }
             do {
-                let success = try await AuthAPI.changePasswordWithCode(
+                let response = try await AuthAPI.changePasswordWithCode(
                     username: username.trimmingCharacters(in: .whitespaces),
                     newPassword: newPassword, code: code)
-                if success {
+                if response.success {
                     errorMessage = nil
                     didReset = true
                     try? await Task.sleep(nanoseconds: 1_500_000_000)

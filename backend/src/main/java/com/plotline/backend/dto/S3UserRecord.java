@@ -21,6 +21,13 @@ public class S3UserRecord {
     private String termsVersion;
     private Long termsAcceptedAt;
 
+    // login tokens issued before this time (ms) no longer work: set on a password change or reset,
+    // and by "Sign out everywhere"
+    private Long tokensValidAfter;
+    // tokens signed out one at a time (one phone): SHA-256 of the token -> when it would have expired (ms).
+    // Entries are dropped once they'd have expired anyway, so the list stays short.
+    private java.util.Map<String, Long> signedOutTokens;
+
     public S3UserRecord() {
     }
 
@@ -136,5 +143,21 @@ public class S3UserRecord {
 
     public void setIsVerified(Boolean isVerified) {
         this.isVerified = isVerified;
+    }
+
+    public Long getTokensValidAfter() {
+        return tokensValidAfter;
+    }
+
+    public void setTokensValidAfter(Long tokensValidAfter) {
+        this.tokensValidAfter = tokensValidAfter;
+    }
+
+    public java.util.Map<String, Long> getSignedOutTokens() {
+        return signedOutTokens;
+    }
+
+    public void setSignedOutTokens(java.util.Map<String, Long> signedOutTokens) {
+        this.signedOutTokens = signedOutTokens;
     }
 }

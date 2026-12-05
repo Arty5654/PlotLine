@@ -48,7 +48,7 @@ class AccountDeletionServiceTest {
 
     private static class NoOpUserProfileService extends UserProfileService {
         NoOpUserProfileService(InMemoryS3Client s3) {
-            super(s3, null);
+            super(s3, null, new ProfilePhotoStore(s3, null));
         }
         @Override
         public List<Trophy> incrementTrophy(String username, String trophyId, int amount) {

@@ -1,5 +1,7 @@
 package com.plotline.backend.controller;
 
+import com.plotline.backend.costs.CostType;
+import com.plotline.backend.util.ErrorMessages;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -67,6 +69,9 @@ public class WeeklyMonthlyCostController {
 
     @PostMapping
     public ResponseEntity<String> saveWeeklyMonthlyCosts(@RequestBody WeeklyMonthlyCostRequest request) {
+        String type = CostType.parse(request.getType());
+        if (type == null) return ResponseEntity.badRequest().body(CostType.INVALID);
+        request.setType(type);
         try {
             String normUser = normalize(request.getUsername());
             // Ensure all costs are stored as Double
@@ -88,7 +93,8 @@ public class WeeklyMonthlyCostController {
 
             return ResponseEntity.ok("Weekly/Monthly costs saved successfully.");
         } catch (Exception e) {
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body("Error saving data: " + e.getMessage());
+            org.slf4j.LoggerFactory.getLogger(getClass()).error("Request failed", e);
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(ErrorMessages.GENERIC);
         }
     }
 
@@ -103,37 +109,22 @@ public class WeeklyMonthlyCostController {
     public ResponseEntity<String> getWeeklyMonthlyCosts(@PathVariable String username, @PathVariable String type,
                                                         @RequestParam(required = false) String date) {
         String normUser = normalize(username);
-        if ("weekly".equalsIgnoreCase(type) || "monthly".equalsIgnoreCase(type)) {
-            try {
-                return ResponseEntity.ok(currentPeriodCosts(normUser, type.toLowerCase(),
-                        date != null ? LocalDate.parse(date) : LocalDate.now()));
-            } catch (Exception e) {
-                log.error("Reading {} costs for {} failed", type, normUser, e);
-                return ResponseEntity.status(500).body("Error reading costs: " + e.getMessage());
-            }
-        }
+        String costType = CostType.parse(type);
+        if (costType == null) return ResponseEntity.badRequest().body(CostType.INVALID);
         try {
-            // Determine current week or month
-            //int period = determinePeriod(type);
-
-            // Generate the key dynamically
-            String key = "users/" + normUser + "/" + type + "_costs" + ".json";
-
-            // Fetch data from S3
-            byte[] fileData = s3Service.downloadFile(key);
-            String jsonData = new String(fileData, StandardCharsets.UTF_8);
-
-            return ResponseEntity.ok(jsonData);
+            return ResponseEntity.ok(currentPeriodCosts(normUser, costType,
+                    date != null ? LocalDate.parse(date) : LocalDate.now()));
         } catch (Exception e) {
-            // Instead of returning `{}`, return a valid empty response that matches the expected format
-            String emptyJson = "{ \"username\": \"" + normUser + "\", \"type\": \"" + type + "\", \"costs\": {} }";
-            return ResponseEntity.ok(emptyJson);
+            log.error("Reading {} costs for {} failed", costType, normUser, e);
+            return ResponseEntity.status(500).body(ErrorMessages.GENERIC);
         }
     }
 
 
     @DeleteMapping("/{username}/{type}")
     public ResponseEntity<String> deleteWeeklyMonthlyCosts(@PathVariable String username, @PathVariable String type) {
+        type = CostType.parse(type);
+        if (type == null) return ResponseEntity.badRequest().body(CostType.INVALID);
         try {
             String normUser = normalize(username);
             // Generate key to delete
@@ -144,7 +135,8 @@ public class WeeklyMonthlyCostController {
 
             return ResponseEntity.ok("Deleted " + type + " costs for " + username);
         } catch (Exception e) {
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body("Error deleting data: " + e.getMessage());
+            org.slf4j.LoggerFactory.getLogger(getClass()).error("Request failed", e);
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(ErrorMessages.GENERIC);
         }
     }
 
@@ -205,7 +197,7 @@ public class WeeklyMonthlyCostController {
         } catch (Exception e) {
             log.error("handleReceiptUpload failed", e);
             Map<String, Object> error = new HashMap<>();
-            error.put("error", e.getMessage());
+            error.put("error", ErrorMessages.GENERIC);
             return ResponseEntity.status(500).body(error);
         }
     }
@@ -214,7 +206,7 @@ public class WeeklyMonthlyCostController {
         Map<String, Double> costs = new LinkedHashMap<>();
         try {
             Map<String, Object> old = new ObjectMapper().readValue(
-                    s3Service.downloadFile("users/" + normUser + "/" + type + "_costs.json"), new TypeReference<>() {});
+                    s3Service.downloadFile("users/" + normUser + "/" + CostType.require(type) + "_costs.json"), new TypeReference<>() {});
             if (old.get("costs") instanceof Map<?, ?> categories) {
                 for (Object category : categories.keySet()) costs.put(String.valueOf(category), 0.0);
             }
@@ -222,7 +214,7 @@ public class WeeklyMonthlyCostController {
             // no categories saved yet
         }
         String periodKey = "weekly".equals(type) ? weekKey(day) : monthKey(day);
-        Map<String, Object> period = loadJsonOrEmpty("users/%s/costs/%s/%s.json".formatted(normUser, type, periodKey));
+        Map<String, Object> period = loadJsonOrEmpty("users/%s/costs/%s/%s.json".formatted(normUser, CostType.require(type), periodKey));
         if (period.get("totals") instanceof Map<?, ?> totals) {
             for (var entry : totals.entrySet()) {
                 if (entry.getValue() instanceof Number n) costs.put(String.valueOf(entry.getKey()), round2(n.doubleValue()));
@@ -240,7 +232,7 @@ public class WeeklyMonthlyCostController {
             "costs",    newCosts
         );
 
-        String key = "users/" + normUser + "/" + type + "_costs.json";
+        String key = "users/" + normUser + "/" + CostType.require(type) + "_costs.json";
         String json = new ObjectMapper().writeValueAsString(data);
         s3Service.uploadFile(key,
             new ByteArrayInputStream(json.getBytes(StandardCharsets.UTF_8)),
@@ -253,7 +245,7 @@ public class WeeklyMonthlyCostController {
         Map<String, Double> delta) throws Exception {
 
         String normUser = normalize(username);
-        String key = "users/" + normUser + "/" + type + "_costs.json";
+        String key = "users/" + normUser + "/" + CostType.require(type) + "_costs.json";
 
         // 1.  Load existing file (or create an empty shell)
         Map<String,Object> data;
@@ -301,7 +293,7 @@ public class WeeklyMonthlyCostController {
     private void updateDatedCosts(String username, String type, LocalDate date, Map<String, Double> delta) {
         try {
             String periodKey = "weekly".equalsIgnoreCase(type) ? weekKey(date) : monthKey(date);
-            String key = "users/%s/costs/%s/%s.json".formatted(username, type.toLowerCase(), periodKey);
+            String key = "users/%s/costs/%s/%s.json".formatted(username, CostType.require(type), periodKey);
 
             log.debug("[DEBUG] updateDatedCosts: Loading from S3 key: {}", key);
             Map<String, Object> period = loadJsonOrEmpty(key);
@@ -378,6 +370,9 @@ public class WeeklyMonthlyCostController {
 
     @PostMapping("/merge")
         public ResponseEntity<String> merge(@RequestBody WeeklyMonthlyCostRequest req){
+        String type = CostType.parse(req.getType());
+        if (type == null) return ResponseEntity.badRequest().body(CostType.INVALID);
+        req.setType(type);
         try {
         String user = normalize(req.getUsername());
         mergeCosts(user, req.getType(), req.getCosts());
@@ -390,8 +385,9 @@ public class WeeklyMonthlyCostController {
         }
         return ResponseEntity.ok("Merged successfully");
         } catch (Exception e){
+        org.slf4j.LoggerFactory.getLogger(getClass()).error("Request failed", e);
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-        .body("Error merging: "+e.getMessage());
+        .body(ErrorMessages.GENERIC);
         }
     }
 
@@ -402,7 +398,8 @@ public class WeeklyMonthlyCostController {
     public ResponseEntity<?> addDatedCosts(@RequestBody Map<String, Object> body) {
         try {
             String username = normalize(String.valueOf(body.get("username")));
-            String type = String.valueOf(body.get("type")); // weekly|monthly
+            String type = CostType.parse(String.valueOf(body.get("type")));
+            if (type == null) return ResponseEntity.badRequest().body(Map.of("error", CostType.INVALID));
             String dateStr = String.valueOf(body.getOrDefault("date", LocalDate.now().toString()));
             @SuppressWarnings("unchecked")
             Map<String, Number> costs = (Map<String, Number>) body.get("costs");
@@ -424,7 +421,7 @@ public class WeeklyMonthlyCostController {
             return ResponseEntity.ok(Map.of("success", true, "added", delta));
         } catch (Exception e) {
             log.error("addDatedCosts failed", e);
-            return ResponseEntity.status(500).body(Map.of("error", e.getMessage()));
+            return ResponseEntity.status(500).body(Map.of("error", ErrorMessages.forApp(e)));
         }
     }
 
@@ -456,7 +453,7 @@ public class WeeklyMonthlyCostController {
             return ResponseEntity.ok(Map.of("success", true, "message", "Receipt costs undone"));
         } catch (Exception e) {
             log.error("undoReceiptCosts failed", e);
-            return ResponseEntity.status(500).body(Map.of("error", e.getMessage()));
+            return ResponseEntity.status(500).body(Map.of("error", ErrorMessages.forApp(e)));
         }
     }
 
@@ -466,7 +463,7 @@ public class WeeklyMonthlyCostController {
     private void subtractDatedCosts(String username, String type, LocalDate date, Map<String, Double> negativeDelta) {
         try {
             String periodKey = "weekly".equalsIgnoreCase(type) ? weekKey(date) : monthKey(date);
-            String key = "users/%s/costs/%s/%s.json".formatted(username, type.toLowerCase(), periodKey);
+            String key = "users/%s/costs/%s/%s.json".formatted(username, CostType.require(type), periodKey);
 
             Map<String, Object> period = loadJsonOrEmpty(key);
             if (period.isEmpty()) return; // Nothing to subtract from
@@ -561,7 +558,8 @@ public class WeeklyMonthlyCostController {
 
             return ResponseEntity.ok(period);
         } catch (Exception e) {
-            return ResponseEntity.status(500).body("weekly fetch failed: " + e.getMessage());
+            org.slf4j.LoggerFactory.getLogger(getClass()).error("Request failed", e);
+            return ResponseEntity.status(500).body(ErrorMessages.GENERIC);
         }
     }
 
@@ -596,7 +594,8 @@ public class WeeklyMonthlyCostController {
 
             return ResponseEntity.ok(period);
         } catch (Exception e) {
-            return ResponseEntity.status(500).body("monthly fetch failed: " + e.getMessage());
+            org.slf4j.LoggerFactory.getLogger(getClass()).error("Request failed", e);
+            return ResponseEntity.status(500).body(ErrorMessages.GENERIC);
         }
     }
 
@@ -608,7 +607,8 @@ public class WeeklyMonthlyCostController {
     public ResponseEntity<?> mergeDatedCosts(@RequestBody Map<String, Object> body) {
         try {
             String username = normalize(String.valueOf(body.get("username")));
-            String type = String.valueOf(body.get("type")); // weekly|monthly
+            String type = CostType.parse(String.valueOf(body.get("type")));
+            if (type == null) return ResponseEntity.badRequest().body(CostType.INVALID);
             String dateStr = String.valueOf(body.getOrDefault("date", LocalDate.now().toString()));
             @SuppressWarnings("unchecked")
             Map<String, Number> costs = (Map<String, Number>) body.get("costs");
@@ -621,7 +621,7 @@ public class WeeklyMonthlyCostController {
             return ResponseEntity.ok(period);
         } catch (Exception ex) {
             log.error("mergeDatedCosts failed", ex);
-            return ResponseEntity.status(500).body("merge-dated failed: " + ex.getMessage());
+            return ResponseEntity.status(500).body(ErrorMessages.GENERIC);
         }
     }
 
@@ -631,7 +631,7 @@ public class WeeklyMonthlyCostController {
         {
             String periodKey = "weekly".equalsIgnoreCase(type) ? weekKey(date) : monthKey(date);
 
-            String key = "users/%s/costs/%s/%s.json".formatted(username, type.toLowerCase(), periodKey);
+            String key = "users/%s/costs/%s/%s.json".formatted(username, CostType.require(type), periodKey);
             Map<String, Object> period = loadJsonOrEmpty(key);
 
             // init fields if new
@@ -971,7 +971,7 @@ public class WeeklyMonthlyCostController {
 
             return ResponseEntity.ok(payload);
         } catch (Exception e) {
-            return ResponseEntity.status(500).body(Map.of("error", e.getMessage()));
+            return ResponseEntity.status(500).body(Map.of("error", ErrorMessages.forApp(e)));
         }
     }
 
@@ -988,7 +988,7 @@ public class WeeklyMonthlyCostController {
             List<Map<String, Object>> txns = costsService.getTransactions(normUser, month);
             return ResponseEntity.ok(txns);
         } catch (Exception e) {
-            return ResponseEntity.status(500).body(Map.of("error", e.getMessage()));
+            return ResponseEntity.status(500).body(Map.of("error", ErrorMessages.forApp(e)));
         }
     }
 
@@ -1011,7 +1011,7 @@ public class WeeklyMonthlyCostController {
             }
             return ResponseEntity.ok(result);
         } catch (Exception e) {
-            return ResponseEntity.status(500).body(Map.of("error", e.getMessage()));
+            return ResponseEntity.status(500).body(Map.of("error", ErrorMessages.forApp(e)));
         }
     }
 
@@ -1034,7 +1034,7 @@ public class WeeklyMonthlyCostController {
             }
             return ResponseEntity.ok(result);
         } catch (Exception e) {
-            return ResponseEntity.status(500).body(Map.of("error", e.getMessage()));
+            return ResponseEntity.status(500).body(Map.of("error", ErrorMessages.forApp(e)));
         }
     }
 
@@ -1052,7 +1052,7 @@ public class WeeklyMonthlyCostController {
             }
             return ResponseEntity.ok(result);
         } catch (Exception e) {
-            return ResponseEntity.status(500).body(Map.of("error", e.getMessage()));
+            return ResponseEntity.status(500).body(Map.of("error", ErrorMessages.forApp(e)));
         }
     }
 
@@ -1070,7 +1070,7 @@ public class WeeklyMonthlyCostController {
             }
             return ResponseEntity.ok(Map.of("success", true));
         } catch (Exception e) {
-            return ResponseEntity.status(500).body(Map.of("error", e.getMessage()));
+            return ResponseEntity.status(500).body(Map.of("error", ErrorMessages.forApp(e)));
         }
     }
 
@@ -1084,7 +1084,7 @@ public class WeeklyMonthlyCostController {
             List<Map<String, Object>> fixed = loadFixedCosts(normUser);
             return ResponseEntity.ok(fixed);
         } catch (Exception e) {
-            return ResponseEntity.status(500).body(Map.of("error", e.getMessage()));
+            return ResponseEntity.status(500).body(Map.of("error", ErrorMessages.forApp(e)));
         }
     }
 
@@ -1146,7 +1146,7 @@ public class WeeklyMonthlyCostController {
             saveFixedCosts(normUser, fixed);
             return ResponseEntity.ok(fixed);
         } catch (Exception e) {
-            return ResponseEntity.status(500).body(Map.of("error", e.getMessage()));
+            return ResponseEntity.status(500).body(Map.of("error", ErrorMessages.forApp(e)));
         }
     }
 
@@ -1168,7 +1168,7 @@ public class WeeklyMonthlyCostController {
             saveFixedCosts(normUser, fixed);
             return ResponseEntity.ok(fixed);
         } catch (Exception e) {
-            return ResponseEntity.status(500).body(Map.of("error", e.getMessage()));
+            return ResponseEntity.status(500).body(Map.of("error", ErrorMessages.forApp(e)));
         }
     }
 
