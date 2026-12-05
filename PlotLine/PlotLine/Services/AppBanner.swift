@@ -88,7 +88,13 @@ final class AppBanner: ObservableObject {
         .cannotFindHost, .dnsLookupFailed, .dataNotAllowed, .internationalRoamingOff,
     ]
 
+    // whether someone is signed in; tests swap it since they have no saved login
+    var isSignedIn: () -> Bool = { KeychainManager.loadToken() != nil }
+
     func show(_ text: String, retry: (@MainActor () -> Void)? = nil) {
+        // nobody is signed in (signed out, or an expired login was just cleared): requests that
+        // were already running fail, but there's nothing for the sign-in screen to warn about
+        guard isSignedIn() else { return }
         // the same problem again, or another thing that failed because they're offline: keep the one that's showing
         if let current = message, current.text == text || (current.isOffline && text.hasSuffix(Self.offlineHint)) {
             if current.retry == nil || retry == nil {

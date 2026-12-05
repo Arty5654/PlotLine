@@ -664,6 +664,7 @@ class AuthViewModel: ObservableObject {
         self.isLoggedIn = false
         self.authToken = nil
         KeychainManager.removeToken()
+        AppBanner.shared.dismiss() // a "Couldn't load ..." from the signed-out session doesn't belong on the sign-in screen
         UserDefaults.standard.removeObject(forKey: "loggedInUsername")
         UserDefaults.standard.removeObject(forKey: Self.appleUserIDKey)
         WidgetDataWriter.clearCredentials()

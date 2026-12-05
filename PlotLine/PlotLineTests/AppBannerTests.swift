@@ -13,6 +13,19 @@ import Foundation
 @Suite(.serialized) // one shared banner
 struct AppBannerTests {
 
+    // tests have no saved login; the banner only shows to someone signed in
+    init() { AppBanner.shared.isSignedIn = { true } }
+
+    @Test("Signed out: failures from requests still running show nothing on the sign-in screen")
+    func silentWhenSignedOut() {
+        let banner = AppBanner.shared
+        banner.dismiss()
+        banner.isSignedIn = { false }
+        defer { banner.isSignedIn = { true } }
+        banner.show("Couldn't load your friends. Please try again.")
+        #expect(banner.message == nil)
+    }
+
     @Test("Wording: offline gets a connection hint, other failures a plain retry, the AI limit keeps the server's message")
     func wording() {
         #expect(AppBanner.text(for: "save your meal", URLError(.notConnectedToInternet))

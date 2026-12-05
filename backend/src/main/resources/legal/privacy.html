@@ -26,7 +26,7 @@
 <body>
 <main>
 <h1>Privacy Policy</h1>
-<p class="meta">Version 2026-10-05 · Effective October 5, 2026</p>
+<p class="meta">Version 2026-12-05 · Effective December 5, 2026</p>
 
 <div class="summary">
   <strong>The short version.</strong>
@@ -34,26 +34,28 @@
     <li>We collect what you put into PlotLine (and bank data you choose to link) so the app can work.</li>
     <li>We don't sell your data and don't use it for ads.</li>
     <li>We share data only with the services that run PlotLine (listed below).</li>
-    <li>You can delete your account and data at any time from your Profile.</li>
+    <li>Photos you scan (receipts, food) are sent to OpenAI to be read, then thrown away. We don't save them.</li>
+    <li>You can disconnect a bank, or delete your account and data, at any time from your Profile.</li>
   </ul>
 </div>
 
 <h2>1. Who we are</h2>
-<p>PlotLine is provided by Arteom Avetissian ("we", "us"). This policy explains what we collect, why, who we share it with, and your choices. It is part of our <a href="/terms">Terms of Service</a>.</p>
+<p>PlotLine is provided by Arteom Avetissian ("we", "us"). This policy explains what we collect, why, who we share it with, and your choices. It is part of our <a href="/terms">Terms of Service</a>. PlotLine is offered only in the United States.</p>
 
 <h2>2. What we collect</h2>
 <table>
   <tr><th>Category</th><th>Examples</th><th>Why</th></tr>
   <tr><td>Account</td><td>Username, email, phone number, password (stored only as a secure hash), sign-in method (Apple/Google ID), date you accepted these terms</td><td>Create and secure your account, verify your phone, reset your password</td></tr>
   <tr><td>Profile</td><td>Display name, birthday, home city, profile photo, trophies</td><td>Show your profile to you and your friends</td></tr>
-  <tr><td>Financial</td><td>Linked bank accounts and transactions (through Plaid), budgets, spending, recurring charges, receipts you scan, budget quiz answers (income, costs, location), portfolio quiz answers</td><td>Budgeting, spending insights, subscription detection, portfolio suggestions</td></tr>
-  <tr><td>Health and food</td><td>Food logs, calorie and nutrition goals, dietary restrictions and allergies, meals, food photos you analyze</td><td>Nutrition tracking and meal planning</td></tr>
+  <tr><td>Financial</td><td>Linked bank accounts and transactions (through Plaid), budgets, spending, recurring charges, receipts you scan, budget quiz answers (income, costs, location), portfolio quiz answers. Receipt photos are read and then discarded, not stored</td><td>Budgeting, spending insights, subscription detection, portfolio suggestions</td></tr>
+  <tr><td>Health and food</td><td>Food logs, calorie and nutrition goals, dietary restrictions and allergies, meals. Food photos are analyzed and then discarded, not stored</td><td>Nutrition tracking and meal planning</td></tr>
   <tr><td>Planning</td><td>Calendar events (including events you import from Google Calendar), goals, grocery lists</td><td>Calendar, goals and grocery features</td></tr>
   <tr><td>Social</td><td>Friends, friend requests, posts, likes, comments, chat messages, reactions, shared calendars and lists</td><td>Social features you choose to use</td></tr>
-  <tr><td>Location</td><td>Your approximate location, only if you allow it during the budget quiz</td><td>Tailor budget recommendations to your area</td></tr>
-  <tr><td>Technical</td><td>Basic server logs (such as request times and errors)</td><td>Keep the service running and secure</td></tr>
+  <tr><td>Location</td><td>Your approximate location, only if you allow it during the budget quiz, and the addresses you type into the commute cost tool</td><td>Tailor budget recommendations to your area and estimate commute costs</td></tr>
+  <tr><td>Technical</td><td>Basic server logs (such as request times and errors), and a device token if you allow notifications</td><td>Keep the service running and secure, and send the notifications you turned on</td></tr>
 </table>
 <p>We don't use advertising trackers, and we don't track you across other apps or websites.</p>
+<p><strong>Health and food data.</strong> Food logs, nutrition goals, dietary restrictions and allergies are used only to run the nutrition and meal features for you. We never sell this data, never use it for advertising, and don't share it with other users unless you choose to (for example a grocery list you share). You can edit or delete it in the app at any time, and deleting your account deletes all of it.</p>
 
 <h2>3. Who we share it with</h2>
 <p>We share data only with service providers that help run PlotLine, only as needed for them to do so:</p>
@@ -62,19 +64,19 @@
   <li><strong>Neon</strong>: hosts our database (accounts and app data).</li>
   <li><strong>Fly.io</strong>: hosts our servers.</li>
   <li><strong>Plaid</strong>: connects your bank accounts if you choose to link them. See <a href="https://plaid.com/legal/#end-user-privacy-policy">Plaid's End User Privacy Policy</a>.</li>
-  <li><strong>OpenAI</strong>: processes content for AI features, such as receipt images, food photos, budget and portfolio inputs, and meal ideas.</li>
+  <li><strong>OpenAI</strong>: powers the AI features. When you scan a receipt or a food photo, the photo is sent to OpenAI to be read; budget and portfolio inputs and meal requests are sent as text. We don't store the photos. Under OpenAI's API terms, what we send isn't used to train their models and may be kept by OpenAI for up to 30 days for abuse monitoring before it's deleted. Your username, email and phone number are not sent.</li>
   <li><strong>Twilio</strong>: sends verification and password reset text messages.</li>
-  <li><strong>Apple and Google</strong>: Sign in with Apple, Google Sign-In, Google Calendar import (if you choose it), and App Store payments.</li>
-  <li><strong>Food and market data services</strong> (USDA FoodData Central, Open Food Facts, NewsAPI): receive only the search terms or barcodes you look up, not your account information.</li>
+  <li><strong>Apple and Google</strong>: Sign in with Apple, Google Sign-In, Google Calendar import (if you choose it), App Store payments, push notifications (through Apple), and Apple Maps (to find your city from your location, and the driving distance between addresses you enter for commute costs). If you import from Google Calendar, we only read your events to add them to your PlotLine calendar. PlotLine's use and transfer of information received from Google APIs follows the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements. We don't use Google data for ads, don't sell it, and don't use it to train AI models.</li>
+  <li><strong>Public data services</strong> (USDA FoodData Central, Open Food Facts, NewsAPI, U.S. Energy Information Administration): receive only what's needed for the lookup, such as a search term, a barcode or your state, never your account information.</li>
 </ul>
 <p><strong>Other people in PlotLine:</strong> your username, profile photo and trophies can be seen by other PlotLine users. Your name, birthday and city are shown only to your friends. Posts, chat messages, and calendars or lists you share are visible to the friends you share them with. Profile photos are stored at a web address that anyone with the link can open.</p>
 <p>We may also share information if required by law, to protect someone's safety, or as part of a merger or sale of the business (in which case this policy would continue to apply). We do <strong>not</strong> sell your personal information or share it for advertising.</p>
 
 <h2>4. How long we keep it</h2>
-<p>We keep your data while your account exists. When you delete your account (Profile → Delete Account), we delete your account and associated data, disconnect linked banks through Plaid, revoke Sign in with Apple access, and remove you from friends' lists, shared lists and the feed. Copies in backups or logs may take up to 30 days to disappear.</p>
+<p>We keep your data while your account exists. You can disconnect a single bank at any time (Profile → Linked Banks &amp; Cards): we remove our access through Plaid and stop reading it; transactions already in PlotLine stay until you delete them or your account. When you delete your account (Profile → Delete Account), we delete your account and associated data, disconnect linked banks through Plaid, revoke Sign in with Apple access, and remove you from friends' lists, shared lists and the feed. Copies in backups or logs may take up to 30 days to disappear.</p>
 
 <h2>5. Security</h2>
-<p>We use encryption in transit (HTTPS), hash passwords, require a signed-in session for account data, and limit each account to its own data. No system is perfectly secure, so please use a strong password and keep your device secure.</p>
+<p>We use encryption in transit (HTTPS), hash passwords, encrypt bank connection tokens, keep app data in private storage, require a signed-in session for account data, and limit each account to its own data. Your data is stored in the United States. No system is perfectly secure, so please use a strong password and keep your device secure.</p>
 
 <h2>6. Your choices and rights</h2>
 <ul>

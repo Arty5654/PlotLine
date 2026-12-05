@@ -21,13 +21,13 @@ enum AuthStyle {
 
     static let spacing: CGFloat = 20
     static let radius: CGFloat = 12
-    static let controlHeight: CGFloat = 50
+    static let controlHeight: CGFloat = 44
 }
 
 extension View {
     func authCard() -> some View {
         self
-            .padding(AuthStyle.spacing)
+            .padding(14)
             .background(AuthStyle.surface)
             .clipShape(RoundedRectangle(cornerRadius: AuthStyle.radius))
             .overlay(RoundedRectangle(cornerRadius: AuthStyle.radius).stroke(AuthStyle.cardBorder))
@@ -282,13 +282,13 @@ struct AuthDivider: View {
     }
 }
 
-// Apple + Google, same size, stacked
+// Apple + Google, same size, side by side (one row keeps the long sign-up form on one screen)
 struct SocialSignInButtons: View {
     @EnvironmentObject var session: AuthViewModel
     var isSignUp: Bool = false
 
     var body: some View {
-        VStack(spacing: 10) {
+        HStack(spacing: 10) {
             AppleSignInButton(label: isSignUp ? .signUp : .signIn)
                 // the Apple button doesn't update its label in place
                 .id(isSignUp)
@@ -325,7 +325,10 @@ struct GoogleButton: View {
                     .accessibilityHidden(true)
                 Text(title)
                     .font(.system(size: 19, weight: .medium))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6) // shrinks to fit a half-width button, like Apple's does
             }
+            .padding(.horizontal, 10)
             .foregroundColor(isDark ? Color(red: 0.89, green: 0.89, blue: 0.89) : Color(red: 0.12, green: 0.12, blue: 0.12))
             .frame(maxWidth: .infinity, minHeight: AuthStyle.controlHeight)
             .background(isDark ? Color(red: 0.075, green: 0.075, blue: 0.08) : .white)

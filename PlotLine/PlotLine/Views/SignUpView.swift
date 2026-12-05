@@ -52,7 +52,7 @@ struct SignUpView: View {
     }
 
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 8) {
             AuthField(icon: "person", placeholder: "Username", text: $username,
                       focus: $focusedField, field: .username,
                       contentType: .username, isInvalid: usernameError != nil,
@@ -65,7 +65,7 @@ struct SignUpView: View {
                       onSubmit: { focusedField = .phone })
             if let emailError { FieldHint(text: emailError) }
 
-            AuthField(icon: "phone", placeholder: "Phone number", text: phoneBinding,
+            AuthField(icon: "phone", placeholder: "Phone (we'll text you a code)", text: phoneBinding,
                       focus: $focusedField, field: .phone,
                       contentType: .telephoneNumber, keyboard: .numberPad, isInvalid: phoneError != nil)
             if let phoneError { FieldHint(text: phoneError) }
@@ -100,11 +100,6 @@ struct SignUpView: View {
                               isLoading: session.isAuthenticating,
                               isEnabled: canSubmit,
                               action: submit)
-
-            Text("We'll text a code to verify your phone number.")
-                .font(.caption)
-                .foregroundColor(.secondary)
-                .frame(maxWidth: .infinity)
         }
         .authCard()
         .animation(.easeOut(duration: 0.2), value: session.signupErrorMessage)
