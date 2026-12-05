@@ -6,20 +6,25 @@
 //
 import SwiftUI
 
-// Welcome screen: brand header, Sign In / Create Account switch, then Apple & Google
+// Welcome screen: brand header, Sign In / Create Account switch, the form, then Apple & Google
 struct AuthView: View {
 
     @EnvironmentObject var session: AuthViewModel
     @State private var legalPage: LegalPage?
 
+    // Create Account has the long form: tighter spacing below the header, so more of it fits on screen
+    private var compact: Bool { !session.isSignin }
+
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: AuthStyle.spacing) {
-                    AuthHero(title: "PlotLine",
-                             subtitle: "Budget, eat well, and plan your week, all in one place.")
-
-                    FeatureStrip()
+                VStack(spacing: compact ? 12 : AuthStyle.spacing) {
+                    // the same header on both tabs
+                    VStack(spacing: AuthStyle.spacing) {
+                        AuthHero(title: "PlotLine",
+                                 subtitle: "Budget, eat well, and plan your week, all in one place.")
+                        FeatureStrip()
+                    }
 
                     Picker("Account", selection: $session.isSignin.animation(.easeInOut(duration: 0.2))) {
                         Text("Sign In").tag(true)
