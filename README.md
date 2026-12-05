@@ -50,4 +50,4 @@ flowchart LR
 
 ## Get it
 
-PlotLine is available on the App Store for iPhone (US only), as a paid membership.
+PlotLine is available on the App Store for iPhone (US only).
