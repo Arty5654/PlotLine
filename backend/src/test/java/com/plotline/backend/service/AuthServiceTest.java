@@ -338,4 +338,29 @@ class AuthServiceTest {
         assertThat(authService.usernameFromToken(null)).isNull();
         assertThat(authService.usernameFromToken("garbage")).isNull();
     }
+
+    @Test
+    @DisplayName("\"Sign out everywhere\" stops a token signed in the same millisecond")
+    void signOutEverywhereStopsSameMillisecondTokens() {
+        authService.createUser("555", "me@mail.com", "plain", "plain", "Password1", false);
+        // back to back, most of these land in the same millisecond as the cut-off
+        for (int i = 0; i < 200; i++) {
+            String token = authService.generateToken("plain");
+            assertThat(authService.signOutEverywhere("plain")).isTrue();
+            assertThat(authService.authenticatedUsername(token)).as("token %d", i).isNull();
+            String fresh = authService.generateToken("plain");
+            assertThat(authService.authenticatedUsername(fresh)).as("fresh token %d", i).isEqualTo("plain");
+        }
+    }
+
+    @Test
+    @DisplayName("Token times and sign-out cut-offs never repeat")
+    void ticksNeverRepeat() {
+        long last = AuthService.tick();
+        for (int i = 0; i < 1_000; i++) {
+            long next = AuthService.tick();
+            assertThat(next).isGreaterThan(last);
+            last = next;
+        }
+    }
 }

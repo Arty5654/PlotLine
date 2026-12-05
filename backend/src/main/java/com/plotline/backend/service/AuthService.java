@@ -437,10 +437,22 @@ public class AuthService {
 
     private static final String ISSUED_AT_MILLIS = "iatMs";
 
+    private static final java.util.concurrent.atomic.AtomicLong lastTick = new java.util.concurrent.atomic.AtomicLong();
+
+    /**
+     * A login token's "iatMs" or a sign-out cut-off, in ms. Never the same value twice, so a token
+     * and a cut-off can't share a millisecond: a sign-in landing in the same ms as "Sign out
+     * everywhere" used to survive it (issued "at" the cut-off isn't "before" it). Under heavy use it
+     * can run a few ms ahead of the real clock, so it's only for these comparisons.
+     */
+    static long tick() {
+        return lastTick.updateAndGet(last -> Math.max(System.currentTimeMillis(), last + 1));
+    }
+
     /** "Sign out everywhere": every login token issued until now stops working. */
     public boolean signOutEverywhere(String username) {
         return updateUserRecord(username, record -> {
-            record.setTokensValidAfter(System.currentTimeMillis());
+            record.setTokensValidAfter(tick());
             record.setSignedOutTokens(null); // all older than the cut-off anyway
         });
     }
@@ -597,7 +609,7 @@ public class AuthService {
             userRecord.setPassword(hashedNewPassword);
             // a new password signs out every phone (whoever had the old one included);
             // the app that changed it gets a fresh token
-            userRecord.setTokensValidAfter(System.currentTimeMillis());
+            userRecord.setTokensValidAfter(tick());
             userRecord.setSignedOutTokens(null);
     
             String updatedUserJson = objectMapper.writeValueAsString(userRecord);
@@ -629,8 +641,10 @@ public class AuthService {
         return JWT.create()
                 .withIssuer("PlotLineApp")
                 .withClaim("username", normalizeUsername(username))
+                // the standard issue time stays on the real clock: the token check refuses one from the future
                 .withIssuedAt(new java.util.Date(currentTime))
-                .withClaim(ISSUED_AT_MILLIS, currentTime)
+                // compared with sign-out cut-offs, so from the same never-repeating clock
+                .withClaim(ISSUED_AT_MILLIS, tick())
                 .withJWTId(java.util.UUID.randomUUID().toString()) // every token unique, so one can be signed out alone
                 .withExpiresAt(new java.util.Date(currentTime + jwt_expiry))
                 .sign(com.auth0.jwt.algorithms.Algorithm.HMAC256(jwt_secret));
