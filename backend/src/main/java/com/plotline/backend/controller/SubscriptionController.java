@@ -55,8 +55,9 @@ public class SubscriptionController {
 
             return ResponseEntity.ok("Subscriptions saved successfully.");
         } catch (Exception e) {
+            org.slf4j.LoggerFactory.getLogger(getClass()).error("Request failed", e);
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                                .body("Error saving subscriptions: " + e.getMessage());
+                                .body("Error saving subscriptions.");
         }
     }
 
@@ -133,7 +134,8 @@ public class SubscriptionController {
 
             return ResponseEntity.ok("Subscription deleted successfully.");
         } catch (Exception e) {
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body("Error deleting subscription: " + e.getMessage());
+            org.slf4j.LoggerFactory.getLogger(getClass()).error("Request failed", e);
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body("Error deleting subscription.");
         }
     }
 }

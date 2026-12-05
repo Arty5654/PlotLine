@@ -160,6 +160,44 @@ struct AuthAPI {
         return try JSONDecoder().decode(AuthResponse.self, from: data)
     }
 
+    /// Tells the server to stop accepting this phone's login token. Built while the token is still
+    /// saved (signing out removes it right after); nil when there's no token.
+    static func signOutRequest() -> URLRequest? {
+        guard KeychainManager.loadToken() != nil,
+              let url = URL(string: "\(baseURL)/auth/sign-out") else { return nil }
+        var request = URLRequest(url: url)
+        BackendConfig.addApiKey(to: &request)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 5
+        return request
+    }
+
+    /// Every login token for this account stops working, on every phone (this one included)
+    static func signOutEverywhere() async throws {
+        guard let url = URL(string: "\(baseURL)/auth/sign-out-everywhere") else {
+            throw AuthError.invalidURL
+        }
+        var request = URLRequest(url: url)
+        BackendConfig.addApiKey(to: &request)
+        request.httpMethod = "POST"
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        if let limited = rateLimited(data, response) { throw limited }
+        guard let httpResponse = response as? HTTPURLResponse else {
+            throw AuthError.serverError
+        }
+        if httpResponse.statusCode == 401 {
+            throw AuthError.sessionExpired
+        }
+        guard (200...299).contains(httpResponse.statusCode) else {
+            throw AuthError.serverError
+        }
+        let authResponse = try JSONDecoder().decode(AuthResponse.self, from: data)
+        if !authResponse.success {
+            throw AuthError.custom(authResponse.error ?? "Unknown error")
+        }
+    }
+
     // Record that the signed-in user agrees to the current Terms of Service and Privacy Policy
     static func acceptTerms() async throws {
         guard let url = URL(string: "\(baseURL)/auth/accept-terms") else {
@@ -280,7 +318,9 @@ struct AuthAPI {
         return try JSONDecoder().decode(SmsResponse.self, from: data)
     }
     
-    static func changePassword(username: String, oldPassword: String, newPassword: String) async throws -> Bool {
+    /// The answer carries a fresh login token: a new password signs out every phone, this one included.
+    @discardableResult
+    static func changePassword(username: String, oldPassword: String, newPassword: String) async throws -> AuthResponse {
         guard let url = URL(string: "\(baseURL)/auth/change-password") else {
             throw AuthError.invalidURL
         }
@@ -307,10 +347,12 @@ struct AuthAPI {
             throw AuthError.custom(authResponse.error ?? "Unknown error")
         }
 
-        return authResponse.success
+        return authResponse
     }
     
-    static func changePasswordWithCode(username: String, newPassword: String, code: String) async throws -> Bool {
+    /// The answer carries a fresh login token: a new password signs out every phone, this one included.
+    @discardableResult
+    static func changePasswordWithCode(username: String, newPassword: String, code: String) async throws -> AuthResponse {
         guard let url = URL(string: "\(baseURL)/auth/change-password-code") else {
             throw AuthError.invalidURL
         }
@@ -337,7 +379,7 @@ struct AuthAPI {
             throw AuthError.custom(authResponse.error ?? "Unknown error")
         }
 
-        return authResponse.success
+        return authResponse
     }
     
     

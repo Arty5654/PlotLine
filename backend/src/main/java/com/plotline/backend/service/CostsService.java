@@ -43,7 +43,7 @@ public class CostsService {
             String normUser = normalize(username);
             LocalDate date = LocalDate.parse(dateStr);
             String periodKey = "weekly".equalsIgnoreCase(type) ? weekKey(date) : monthKey(date);
-            String key = "users/%s/costs/%s/%s.json".formatted(normUser, type.toLowerCase(), periodKey);
+            String key = "users/%s/costs/%s/%s.json".formatted(normUser, com.plotline.backend.costs.CostType.require(type), periodKey);
 
             Map<String, Object> period = loadJsonOrEmpty(key);
 
@@ -169,7 +169,7 @@ public class CostsService {
             String normUser = normalize(username);
             LocalDate date = LocalDate.parse(dateStr);
             String periodKey = "weekly".equalsIgnoreCase(type) ? weekKey(date) : monthKey(date);
-            String key = "users/%s/costs/%s/%s.json".formatted(normUser, type.toLowerCase(), periodKey);
+            String key = "users/%s/costs/%s/%s.json".formatted(normUser, com.plotline.backend.costs.CostType.require(type), periodKey);
 
             Map<String, Object> period = loadJsonOrEmpty(key);
 

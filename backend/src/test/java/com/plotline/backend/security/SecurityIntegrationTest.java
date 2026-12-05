@@ -35,8 +35,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.FilterType;
 import org.springframework.http.MediaType;
@@ -74,22 +74,22 @@ class SecurityIntegrationTest {
 
     @Autowired private MockMvc mockMvc;
 
-    @MockBean private AuthService authService;
-    @MockBean private AppleSignInService appleSignInService;
-    @MockBean private AccountDeletionService accountDeletionService;
-    @MockBean private com.plotline.backend.service.GoogleSignInService googleSignInService;
-    @MockBean private FriendsService friendsService;
-    @MockBean private CalendarService calendarService;
-    @MockBean private CalendarAccessService calendarAccessService;
-    @MockBean private ChatMessageService chatMessageService;
-    @MockBean private UserProfileService userProfileService;
-    @MockBean private PlaidApi plaidApi;
-    @MockBean private TokenStore tokenStore;
-    @MockBean private S3Service s3Service;
-    @MockBean private WeeklyGoalsService weeklyGoalsService;
-    @MockBean private LongTermGoalsService longTermGoalsService;
-    @MockBean private SmsService smsService;
-    @MockBean private FriendsFeedService friendsFeedService;
+    @MockitoBean private AuthService authService;
+    @MockitoBean private AppleSignInService appleSignInService;
+    @MockitoBean private AccountDeletionService accountDeletionService;
+    @MockitoBean private com.plotline.backend.service.GoogleSignInService googleSignInService;
+    @MockitoBean private FriendsService friendsService;
+    @MockitoBean private CalendarService calendarService;
+    @MockitoBean private CalendarAccessService calendarAccessService;
+    @MockitoBean private ChatMessageService chatMessageService;
+    @MockitoBean private UserProfileService userProfileService;
+    @MockitoBean private PlaidApi plaidApi;
+    @MockitoBean private TokenStore tokenStore;
+    @MockitoBean private S3Service s3Service;
+    @MockitoBean private WeeklyGoalsService weeklyGoalsService;
+    @MockitoBean private LongTermGoalsService longTermGoalsService;
+    @MockitoBean private SmsService smsService;
+    @MockitoBean private FriendsFeedService friendsFeedService;
 
     @BeforeEach
     void signIn() throws Exception {

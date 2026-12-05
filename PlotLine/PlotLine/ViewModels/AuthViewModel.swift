@@ -631,9 +631,34 @@ class AuthViewModel: ObservableObject {
         }
     }
 
-    func signOut() {
+    /// A fresh login token from the server, after a password change (which signs out every phone)
+    func adoptToken(_ token: String) {
+        KeychainManager.saveToken(token)
+        authToken = token
+    }
+
+    /// "Sign out everywhere": every phone signed in to this account is signed out, this one too.
+    /// Returns an error message to show, or nil once it worked.
+    func signOutEverywhere() async -> String? {
+        do {
+            try await AuthAPI.signOutEverywhere()
+            signOut(tellServer: false) // the server already stopped accepting every token
+            return nil
+        } catch AuthError.sessionExpired {
+            signOut(tellServer: false)
+            return nil
+        } catch {
+            return "Couldn't sign out everywhere. \(Self.message(for: error))"
+        }
+    }
+
+    func signOut(tellServer: Bool = true) {
         // this phone stops getting the account's push notifications (needs the login, so first)
         if let request = PushRegistration.unregisterRequest() {
+            Task.detached { _ = try? await URLSession.shared.data(for: request) }
+        }
+        // the server stops accepting this phone's login token, so a copy of it is useless
+        if tellServer, let request = AuthAPI.signOutRequest() {
             Task.detached { _ = try? await URLSession.shared.data(for: request) }
         }
         self.isLoggedIn = false
@@ -724,7 +749,7 @@ class AuthViewModel: ObservableObject {
         }
         let appGroupID = "group.com.ArteomAvetissian.PlotLine.shared"
         UserDefaults(suiteName: appGroupID)?.removePersistentDomain(forName: appGroupID)
-        WidgetDataWriter.reloadWidgets()
+        WidgetDataWriter.clearCredentials() // the widget's Keychain token too; also reloads the widgets
         UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
         UNUserNotificationCenter.current().removeAllDeliveredNotifications()
         // also drops the app's Google access (calendar import etc.) if a Google session exists

@@ -5,7 +5,6 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -35,8 +34,6 @@ import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectResponse;
 import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
-import software.amazon.awssdk.services.s3.model.S3Exception;
-import software.amazon.awssdk.services.s3.model.ObjectCannedACL;
 
 @Service
 public class UserProfileService {
@@ -149,9 +146,13 @@ public class UserProfileService {
   private final ChatMessageService chatService;
   private final String bucketName = "plotline-database-bucket";
 
+  private final ProfilePhotoStore photos;
+
   public UserProfileService(S3Client s3Client,
-                            ChatMessageService chatService) {
+                            ChatMessageService chatService,
+                            ProfilePhotoStore photos) {
       this.s3Client = s3Client;
+      this.photos = photos;
       this.objectMapper = new ObjectMapper();
       this.chatService = chatService;
   }
@@ -220,44 +221,17 @@ public class UserProfileService {
 
   public String uploadProfilePicture(MultipartFile file, String username) throws Exception {
         String normUser = normalize(username);
-        String fileName = "users/" + normUser + "/profile_pictures/" + normUser + ".jpg";
-
-        log.debug("Uploading profile picture");
-
-        PutObjectRequest putRequest = PutObjectRequest.builder()
-                .bucket(bucketName)
-                .key(fileName)
-                .contentType(file.getContentType())
-                .acl(ObjectCannedACL.PUBLIC_READ)
-                .build();
-
-        s3Client.putObject(putRequest, RequestBody.fromBytes(file.getBytes()));
-
-        log.debug("Profile picture uploaded successfully");
+        // the picture is public: only a real photo, re-saved as a plain JPEG (IllegalArgumentException otherwise)
+        byte[] photo = com.plotline.backend.util.ProfilePhotos.cleanJpeg(file.getBytes());
+        photos.save(normUser, photo);
         // first profile picture trophy awarded
         incrementTrophy(username, "first-profile-picture", 1);
-
         return profilePictureUrl(username);
   }
 
-  /**
-   * The picture's address, ending in its version ("?v=<time it was saved>"). The file is always
-   * saved under the same name, so without the version the app kept showing the old picture from its
-   * image cache after a new one was saved.
-   */
+  /** the picture's address (see ProfilePhotoStore.url) */
   public String profilePictureUrl(String username) {
-        String normUser = normalize(username);
-        String key = "users/" + normUser + "/profile_pictures/" + normUser + ".jpg";
-        String url = "https://" + bucketName + ".s3.amazonaws.com/" + key;
-        try {
-            Instant saved = s3Client.headObject(b -> b.bucket(bucketName).key(key)).lastModified();
-            return saved == null ? url : url + "?v=" + saved.getEpochSecond();
-        } catch (NoSuchKeyException e) {
-            return url; // no picture yet: the app shows the placeholder
-        } catch (S3Exception e) {
-            if (e.statusCode() != 404) log.warn("Profile picture lookup failed ({})", e.toString());
-            return url;
-        }
+        return photos.url(normalize(username));
   }
 
   // TROPHY FUNCTIONS

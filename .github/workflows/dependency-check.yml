@@ -1,0 +1,44 @@
+name: Dependency check
+
+# Fails when a library the backend runs with has a known security vulnerability (from OSV.dev).
+# Runs on PRs and main, and every Monday so new vulnerabilities in unchanged libraries are caught too.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "0 14 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependency-check-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend dependency check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - name: List the libraries the backend runs with
+        working-directory: backend
+        run: |
+          chmod +x ./mvnw
+          for attempt in 1 2 3; do ./mvnw -B -q --version && break; echo "Maven download failed (try $attempt), retrying"; sleep 15; done
+          ./mvnw -B --no-transfer-progress org.cyclonedx:cyclonedx-maven-plugin:2.9.3:makeBom \
+            -DincludeTestScope=false -DoutputFormat=json -DoutputName=sbom
+
+      - name: Check them for known vulnerabilities
+        run: python3 .github/scripts/dependency_check.py backend/target/sbom.json .github/dependency-check-ignore.txt

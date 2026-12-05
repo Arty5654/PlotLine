@@ -417,11 +417,73 @@ public class AuthService {
         String username = normalizeUsername(jwt.getClaim("username").asString());
         if (username.isBlank()) return null;
 
-        long createdAt = cachedAccount(username).createdAt();
+        CachedAccount account = cachedAccount(username);
+        long createdAt = account.createdAt();
         if (createdAt < 0) return null; // account no longer exists
         long issuedAtSeconds = jwt.getIssuedAtAsInstant().getEpochSecond();
         if (issuedAtSeconds < createdAt / 1000) return null;
+        // signed out everywhere, or the password changed, after this token was issued
+        if (issuedAtMillis(jwt) < account.tokensValidAfter()) return null;
+        // this one token was signed out (one phone)
+        if (account.signedOutTokens().contains(tokenFingerprint(token))) return null;
         return username;
+    }
+
+    // tokens carry their issue time in ms ("iatMs"); older ones only in whole seconds ("iat")
+    private static long issuedAtMillis(DecodedJWT jwt) {
+        Long millis = jwt.getClaim(ISSUED_AT_MILLIS).asLong();
+        return millis != null ? millis : jwt.getIssuedAtAsInstant().toEpochMilli();
+    }
+
+    private static final String ISSUED_AT_MILLIS = "iatMs";
+
+    private static final java.util.concurrent.atomic.AtomicLong lastTick = new java.util.concurrent.atomic.AtomicLong();
+
+    /**
+     * A login token's "iatMs" or a sign-out cut-off, in ms. Never the same value twice, so a token
+     * and a cut-off can't share a millisecond: a sign-in landing in the same ms as "Sign out
+     * everywhere" used to survive it (issued "at" the cut-off isn't "before" it). Under heavy use it
+     * can run a few ms ahead of the real clock, so it's only for these comparisons.
+     */
+    static long tick() {
+        return lastTick.updateAndGet(last -> Math.max(System.currentTimeMillis(), last + 1));
+    }
+
+    /** "Sign out everywhere": every login token issued until now stops working. */
+    public boolean signOutEverywhere(String username) {
+        return updateUserRecord(username, record -> {
+            record.setTokensValidAfter(tick());
+            record.setSignedOutTokens(null); // all older than the cut-off anyway
+        });
+    }
+
+    /** Signing out on one phone: just that login token stops working. */
+    public boolean signOutToken(String username, String token) {
+        DecodedJWT jwt = verifyToken(token);
+        if (jwt == null || jwt.getExpiresAt() == null) return true; // already unusable
+        long now = System.currentTimeMillis();
+        long expiresAt = jwt.getExpiresAt().getTime();
+        return updateUserRecord(username, record -> {
+            Map<String, Long> signedOut = new java.util.HashMap<>();
+            if (record.getSignedOutTokens() != null) {
+                // keep only tokens that would still work, so the list stays short
+                record.getSignedOutTokens().forEach((fingerprint, until) -> {
+                    if (until != null && until > now) signedOut.put(fingerprint, until);
+                });
+            }
+            signedOut.put(tokenFingerprint(token), expiresAt);
+            record.setSignedOutTokens(signedOut);
+        });
+    }
+
+    // what's stored for a signed-out token: its SHA-256, never the token itself
+    static String tokenFingerprint(String token) {
+        try {
+            byte[] hash = MessageDigest.getInstance("SHA-256").digest(token.trim().getBytes(StandardCharsets.UTF_8));
+            return java.util.HexFormat.of().formatHex(hash);
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private DecodedJWT verifyToken(String token) {
@@ -453,7 +515,9 @@ public class AuthService {
     // what the auth filter needs per account, cached briefly so every request doesn't read S3.
     // createdAt: -1 = no such account, 0 = older account without a recorded creation time
     private static final long ACCOUNT_CACHE_MILLIS = 60_000;
-    private record CachedAccount(long createdAt, boolean skipsPhoneVerification, String termsVersion, long expiresAt) { }
+    // tokensValidAfter: 0 = never cut off. signedOutTokens: fingerprints of tokens signed out one at a time
+    private record CachedAccount(long createdAt, boolean skipsPhoneVerification, String termsVersion,
+                                 long tokensValidAfter, java.util.Set<String> signedOutTokens, long expiresAt) { }
     private final Map<String, CachedAccount> accountCache = new ConcurrentHashMap<>();
 
     private CachedAccount cachedAccount(String username) {
@@ -463,15 +527,30 @@ public class AuthService {
 
         S3UserRecord userRecord = readUserRecord(username);
         CachedAccount account = userRecord == null
-                ? new CachedAccount(-1, false, null, now + ACCOUNT_CACHE_MILLIS)
+                ? new CachedAccount(-1, false, null, 0, java.util.Set.of(), now + ACCOUNT_CACHE_MILLIS)
                 : new CachedAccount(userRecord.getCreatedAt() == null ? 0 : userRecord.getCreatedAt(),
-                        skipsPhoneVerification(userRecord), userRecord.getTermsVersion(), now + ACCOUNT_CACHE_MILLIS);
+                        skipsPhoneVerification(userRecord), userRecord.getTermsVersion(),
+                        userRecord.getTokensValidAfter() == null ? 0 : userRecord.getTokensValidAfter(),
+                        userRecord.getSignedOutTokens() == null ? java.util.Set.of()
+                                : java.util.Set.copyOf(userRecord.getSignedOutTokens().keySet()),
+                        now + ACCOUNT_CACHE_MILLIS);
         accountCache.put(username, account);
         return account;
     }
 
     public void evictAccountCache(String username) {
         accountCache.remove(normalizeUsername(username));
+    }
+
+    // Google/Apple accounts have no password to change
+    private static String noPasswordReason(S3UserRecord userRecord) {
+        if (Boolean.TRUE.equals(userRecord.getIsGoogle())) {
+            return "This account signs in with Google and doesn't have a password.";
+        }
+        if (Boolean.TRUE.equals(userRecord.getIsApple())) {
+            return "This account signs in with Apple and doesn't have a password.";
+        }
+        return null;
     }
 
     public String changeUserPassword(String username, String oldPassword, String newPassword, String code) {
@@ -500,13 +579,6 @@ public class AuthService {
 
             S3UserRecord userRecord = objectMapper.readValue(userJson, S3UserRecord.class);
 
-            if (Boolean.TRUE.equals(userRecord.getIsGoogle())) {
-                return "This account signs in with Google and doesn't have a password.";
-            }
-            if (Boolean.TRUE.equals(userRecord.getIsApple())) {
-                return "This account signs in with Apple and doesn't have a password.";
-            }
-    
             // if there is a otp code, verify it
             if (code != null && !code.isEmpty()) {
                 log.debug("Entered code verification");
@@ -514,8 +586,14 @@ public class AuthService {
                 if (!isCodeValid) {
                     return "Invalid OTP Code";
                 }
+                // only after the code: forgot-password needs no login, so saying how an account
+                // signs in any earlier would tell anyone who types its username
+                String noPassword = noPasswordReason(userRecord);
+                if (noPassword != null) return noPassword;
             } else {
-                // no code = old and new password verification
+                // no code: the signed-in owner, from Profile (old and new password verification)
+                String noPassword = noPasswordReason(userRecord);
+                if (noPassword != null) return noPassword;
                 if (!BCrypt.checkpw(oldPassword, userRecord.getPassword())) {
                     return "Incorrect old password";
                 }
@@ -529,6 +607,10 @@ public class AuthService {
 
             String hashedNewPassword = BCrypt.hashpw(newPassword, BCrypt.gensalt());
             userRecord.setPassword(hashedNewPassword);
+            // a new password signs out every phone (whoever had the old one included);
+            // the app that changed it gets a fresh token
+            userRecord.setTokensValidAfter(tick());
+            userRecord.setSignedOutTokens(null);
     
             String updatedUserJson = objectMapper.writeValueAsString(userRecord);
     
@@ -559,7 +641,11 @@ public class AuthService {
         return JWT.create()
                 .withIssuer("PlotLineApp")
                 .withClaim("username", normalizeUsername(username))
+                // the standard issue time stays on the real clock: the token check refuses one from the future
                 .withIssuedAt(new java.util.Date(currentTime))
+                // compared with sign-out cut-offs, so from the same never-repeating clock
+                .withClaim(ISSUED_AT_MILLIS, tick())
+                .withJWTId(java.util.UUID.randomUUID().toString()) // every token unique, so one can be signed out alone
                 .withExpiresAt(new java.util.Date(currentTime + jwt_expiry))
                 .sign(com.auth0.jwt.algorithms.Algorithm.HMAC256(jwt_secret));
     }

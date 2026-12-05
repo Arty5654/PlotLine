@@ -1,0 +1,2 @@
+# Vulnerability IDs the dependency check accepts for now, one per line, each with why.
+# e.g. GHSA-xxxx-xxxx-xxxx  # no fixed version yet; the affected feature isn't used

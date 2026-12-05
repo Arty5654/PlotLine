@@ -79,7 +79,8 @@ public class SpendingController {
 
           return ResponseEntity.ok("Spending data saved successfully.");
       } catch (Exception e) {
-          return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body("Error saving spending: " + e.getMessage());
+          org.slf4j.LoggerFactory.getLogger(getClass()).error("Request failed", e);
+          return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body("Error saving spending.");
       }
   }
 
@@ -111,7 +112,8 @@ public class SpendingController {
             s3Service.deleteFile(key);
             return ResponseEntity.ok("Spending data deleted successfully.");
         } catch (Exception e) {
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body("Error deleting spending: " + e.getMessage());
+            org.slf4j.LoggerFactory.getLogger(getClass()).error("Request failed", e);
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body("Error deleting spending.");
         }
     }
 

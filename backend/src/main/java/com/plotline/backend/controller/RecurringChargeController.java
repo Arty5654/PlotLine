@@ -143,7 +143,7 @@ public class RecurringChargeController {
             ));
         } catch (Exception e) {
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                    .body(Map.of("error", "Failed to analyze recurring charges", "detail", e.getMessage()));
+                    .body(Map.of("error", "Failed to analyze recurring charges"));
         }
     }
 
@@ -169,7 +169,7 @@ public class RecurringChargeController {
             return analyze(req);
         } catch (Exception e) {
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                    .body(Map.of("error", "Failed to fetch Plaid transactions", "detail", e.getMessage()));
+                    .body(Map.of("error", "Failed to fetch Plaid transactions"));
         }
     }
 
@@ -196,7 +196,7 @@ public class RecurringChargeController {
             ));
         } catch (Exception e) {
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                    .body(Map.of("error", "Failed to snooze prompt", "detail", e.getMessage()));
+                    .body(Map.of("error", "Failed to snooze prompt"));
         }
     }
 

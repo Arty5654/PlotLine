@@ -34,7 +34,7 @@ class GoogleSignInServiceTest {
         JdbcTemplate jdbc = new JdbcTemplate(TestDatabase.newDatabase());
         authService = new AuthService(s3, null, "test-jwt-secret", new AccountDirectory(jdbc));
         verifier = mock(GoogleTokenVerifier.class);
-        when(verifier.verify("token")).thenReturn(new GoogleIdentity(SUB, "John.Smith@gmail.com"));
+        when(verifier.verify("token")).thenReturn(new GoogleIdentity(SUB, "John.Smith@gmail.com", true));
         service = new GoogleSignInService(authService, verifier);
     }
 
@@ -51,6 +51,18 @@ class GoogleSignInServiceTest {
         assertThat(response.getError()).isEqualTo(GoogleSignInService.USERNAME_REQUIRED);
         assertThat(response.getDisplayUsername()).isEqualTo("johnsmith"); // emails are lowercased first
         assertThat(authService.userExists("johnsmith")).isFalse();
+    }
+
+    @Test
+    @DisplayName("A Google email Google hasn't verified can't create or reach an account")
+    void unverifiedEmailRefused() throws Exception {
+        when(verifier.verify("token")).thenReturn(new GoogleIdentity(SUB, "John.Smith@gmail.com", false));
+
+        AuthResponse response = signIn("Johnny");
+
+        assertThat(response.isSuccess()).isFalse();
+        assertThat(response.getError()).isEqualTo(GoogleSignInService.EMAIL_NOT_VERIFIED);
+        assertThat(authService.userExists("johnny")).isFalse();
     }
 
     @Test
@@ -96,7 +108,7 @@ class GoogleSignInServiceTest {
     @DisplayName("A different Google account using the same email is refused")
     void differentGoogleAccount() throws Exception {
         signIn("Johnny");
-        when(verifier.verify("token")).thenReturn(new GoogleIdentity("999", "john.smith@gmail.com"));
+        when(verifier.verify("token")).thenReturn(new GoogleIdentity("999", "john.smith@gmail.com", true));
 
         AuthResponse response = signIn(null);
 
@@ -135,7 +147,7 @@ class GoogleSignInServiceTest {
         authService.createUser("555", "john.smith@gmail.com", "jsmith", "jsmith", "Password1", false);
         assertThat(signIn(null).getError()).contains("username and password");
 
-        GoogleIdentity appleEmail = new GoogleIdentity(SUB, "me@icloud.com");
+        GoogleIdentity appleEmail = new GoogleIdentity(SUB, "me@icloud.com", true);
         when(verifier.verify("apple-token")).thenReturn(appleEmail);
         authService.createAppleUser("me@icloud.com", "appler", "appler", "001.apple");
         AuthResponse response = service.signIn(new GoogleSigninRequest("apple-token", null, "me@icloud.com"));

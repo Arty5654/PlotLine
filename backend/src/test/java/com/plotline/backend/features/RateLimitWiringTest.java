@@ -10,9 +10,9 @@ import io.github.cdimascio.dotenv.Dotenv;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
@@ -34,10 +34,10 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 @Import(FeatureTestBase.InMemoryStorage.class)
 class RateLimitWiringTest {
 
-    @MockBean private SmsService smsService;
-    @MockBean private com.plotline.backend.investing.TickerDirectory tickerDirectory; // no download; null = not checked
-    @MockBean private OpenAIService openAIService;
-    @MockBean private PlaidApi plaidApi;
+    @MockitoBean private SmsService smsService;
+    @MockitoBean private com.plotline.backend.investing.TickerDirectory tickerDirectory; // no download; null = not checked
+    @MockitoBean private OpenAIService openAIService;
+    @MockitoBean private PlaidApi plaidApi;
 
     @Autowired private MockMvc mockMvc;
     @Autowired private AuthService authService;

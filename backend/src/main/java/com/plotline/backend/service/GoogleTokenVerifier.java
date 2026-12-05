@@ -8,7 +8,7 @@ import org.springframework.stereotype.Component;
 import com.google.api.client.googleapis.auth.oauth2.GoogleIdToken;
 import com.google.api.client.googleapis.auth.oauth2.GoogleIdTokenVerifier;
 import com.google.api.client.http.javanet.NetHttpTransport;
-import com.google.api.client.json.jackson2.JacksonFactory;
+import com.google.api.client.json.gson.GsonFactory;
 
 import io.github.cdimascio.dotenv.Dotenv;
 
@@ -19,7 +19,8 @@ import io.github.cdimascio.dotenv.Dotenv;
 @Component
 public class GoogleTokenVerifier {
 
-    public record GoogleIdentity(String subject, String email) { }
+    /** emailVerified: Google has confirmed the person owns the email (Google's email_verified claim) */
+    public record GoogleIdentity(String subject, String email, boolean emailVerified) { }
 
     private final GoogleIdTokenVerifier verifier;
 
@@ -30,7 +31,7 @@ public class GoogleTokenVerifier {
             String value = dotenv.get(key);
             if (value != null && !value.isBlank()) audience.add(value);
         }
-        this.verifier = new GoogleIdTokenVerifier.Builder(new NetHttpTransport(), JacksonFactory.getDefaultInstance())
+        this.verifier = new GoogleIdTokenVerifier.Builder(new NetHttpTransport(), GsonFactory.getDefaultInstance())
                 .setAudience(audience)
                 .setIssuer("https://accounts.google.com")
                 .build();
@@ -42,6 +43,7 @@ public class GoogleTokenVerifier {
         GoogleIdToken token = verifier.verify(idToken);
         if (token == null) return null;
         GoogleIdToken.Payload payload = token.getPayload();
-        return new GoogleIdentity(payload.getSubject(), payload.getEmail());
+        return new GoogleIdentity(payload.getSubject(), payload.getEmail(),
+                Boolean.TRUE.equals(payload.getEmailVerified()));
     }
 }

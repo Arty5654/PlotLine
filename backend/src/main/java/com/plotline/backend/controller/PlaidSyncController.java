@@ -305,7 +305,7 @@ public ResponseEntity<?> sync(@RequestBody Map<String, Object> body) {
     log.error("Error type: {}", e.getClass().getName());
     log.error("Error message: {}", e.getMessage());
     log.error("sync failed", e);
-    String errorMsg = e.getMessage() != null ? e.getMessage() : "Unknown error during sync";
+    String errorMsg = "Couldn't sync your bank transactions. Please try again.";
     return ResponseEntity.status(500).body(Map.of("error", errorMsg));
   }
 }
@@ -343,7 +343,7 @@ public ResponseEntity<?> sync(@RequestBody Map<String, Object> body) {
       return ResponseEntity.ok(Map.of("skipped", skipped));
     } catch (Exception e) {
       log.error("Error skipping transactions: {}", e.getMessage());
-      return ResponseEntity.status(500).body(Map.of("error", e.getMessage()));
+      return ResponseEntity.status(500).body(Map.of("error", com.plotline.backend.util.ErrorMessages.GENERIC));
     }
   }
 
@@ -532,7 +532,7 @@ public ResponseEntity<?> sync(@RequestBody Map<String, Object> body) {
     } catch (Exception e) {
       log.error("Error resetting sync state: {}", e.getMessage());
       log.error("resetSync failed", e);
-      return ResponseEntity.status(500).body(Map.of("error", e.getMessage()));
+      return ResponseEntity.status(500).body(Map.of("error", com.plotline.backend.util.ErrorMessages.GENERIC));
     }
   }
 

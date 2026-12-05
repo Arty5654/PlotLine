@@ -20,11 +20,13 @@ struct KeychainManager {
         ]
         SecItemDelete(query as CFDictionary)
         
-        // add new token
+        // add new token. It stays on this phone: never copied to a new one through a backup or
+        // iCloud (signing in again there is expected), and readable only while unlocked, as before
         let attributes: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrAccount as String: accountKey,
-            kSecValueData as String: tokenData
+            kSecValueData as String: tokenData,
+            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         ]
         
         let status = SecItemAdd(attributes as CFDictionary, nil)
@@ -47,8 +49,25 @@ struct KeychainManager {
         guard status == errSecSuccess, let data = item as? Data else {
             return nil
         }
-        
+        keepOnThisPhone()
         return String(data: data, encoding: .utf8)
+    }
+
+    private static var keptOnThisPhone = false
+
+    // tokens saved by older versions could be copied to a new phone through a backup: once per
+    // launch, switch the saved one to this-phone-only (what saveToken does for new ones)
+    private static func keepOnThisPhone() {
+        guard !keptOnThisPhone else { return }
+        keptOnThisPhone = true
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrAccount as String: accountKey
+        ]
+        let change: [String: Any] = [
+            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        ]
+        SecItemUpdate(query as CFDictionary, change as CFDictionary)
     }
     
     static func removeToken() {

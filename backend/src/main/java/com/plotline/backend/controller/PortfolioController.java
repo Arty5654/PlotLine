@@ -103,7 +103,8 @@ public class PortfolioController {
             portfolioService.saveOriginalPortfolio(normalize(portfolio.getUsername()), portfolio.getAccount(), portfolio);
             return ResponseEntity.ok("Original portfolio saved");
         } catch (Exception e) {
-            return ResponseEntity.status(500).body("Failed to save original portfolio: " + e.getMessage());
+            org.slf4j.LoggerFactory.getLogger(getClass()).error("Request failed", e);
+            return ResponseEntity.status(500).body("Failed to save original portfolio.");
         }
     }
 

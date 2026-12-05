@@ -98,6 +98,8 @@ public class ProfileController {
         try {
             String imageUrl = userProfileService.uploadProfilePicture(file, username);
             return ResponseEntity.ok(imageUrl);
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(e.getMessage()); // not a photo, or too large
         } catch (Exception e) {
             log.error("uploadProfilePicture failed", e);
             return ResponseEntity.status(500).body("Error uploading profile picture");

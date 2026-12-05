@@ -2,6 +2,7 @@
 // Read-only side: widget reads cached data that the main app writes.
 
 import Foundation
+import Security
 
 let widgetAppGroupID = "group.com.ArteomAvetissian.PlotLine.shared"
 
@@ -10,6 +11,29 @@ let widgetAppGroupID = "group.com.ArteomAvetissian.PlotLine.shared"
 extension UserDefaults {
     static var widgetShared: UserDefaults {
         UserDefaults(suiteName: widgetAppGroupID) ?? .standard
+    }
+}
+
+// MARK: - Login token
+
+/// The login token the app saved for the widgets (WidgetToken.save in WidgetDataWriter.swift), from
+/// the Keychain item shared through the app group.
+enum WidgetToken {
+    private static let service = "com.ArteomAvetissian.PlotLine.widget-token"
+
+    static func load() -> String? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: "widget",
+            kSecAttrAccessGroup as String: widgetAppGroupID,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
+              let data = item as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
     }
 }
 

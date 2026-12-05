@@ -11,6 +11,7 @@ import SwiftUI
 
 struct ChangePasswordModalView: View {
     @Binding var isPresented: Bool
+    @EnvironmentObject var session: AuthViewModel
 
     enum Proof { case currentPassword, textCode }
 
@@ -197,11 +198,14 @@ struct ChangePasswordModalView: View {
         Task {
             defer { isSaving = false }
             do {
+                let response: AuthResponse
                 if proof == .currentPassword {
-                    _ = try await AuthAPI.changePassword(username: username, oldPassword: currentPassword, newPassword: newPassword)
+                    response = try await AuthAPI.changePassword(username: username, oldPassword: currentPassword, newPassword: newPassword)
                 } else {
-                    _ = try await AuthAPI.changePasswordWithCode(username: username, newPassword: newPassword, code: code)
+                    response = try await AuthAPI.changePasswordWithCode(username: username, newPassword: newPassword, code: code)
                 }
+                // the new password signed out every phone; this one stays signed in with a fresh token
+                if let token = response.token { session.adoptToken(token) }
                 didChange = true
                 try? await Task.sleep(nanoseconds: 1_200_000_000)
                 isPresented = false

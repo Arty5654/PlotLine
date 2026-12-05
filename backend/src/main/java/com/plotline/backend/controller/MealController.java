@@ -29,7 +29,7 @@ public class MealController {
             return mealService.getAllMealsFromS3(username);
         } catch (IOException e) {
             log.error("getAllMeals failed", e);
-            return List.of(Map.of("error", "Error retrieving meals: " + e.getMessage()));
+            return List.of(Map.of("error", com.plotline.backend.util.ErrorMessages.GENERIC));
         }
     }
 
@@ -41,7 +41,7 @@ public class MealController {
             return ResponseEntity.ok(meal);
         } catch (IOException e) {
             log.error("getMealDetails failed", e);
-            return ResponseEntity.status(500).body(Map.of("error", "Error retrieving meal: " + e.getMessage()));
+            return ResponseEntity.status(500).body(Map.of("error", com.plotline.backend.util.ErrorMessages.GENERIC));
         }
     }
 
@@ -53,7 +53,7 @@ public class MealController {
             return ResponseEntity.ok("Meal deleted successfully.");
         } catch (Exception e) {
             log.error("deleteMeal failed", e);
-            return ResponseEntity.status(500).body("Error deleting meal: " + e.getMessage());
+            return ResponseEntity.status(500).body(com.plotline.backend.util.ErrorMessages.GENERIC);
         }
     }
 }
