@@ -30,6 +30,15 @@ public class CalendarAccessService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.plotline.backend.push.PushService push;
 
+    // names as people typed them, for notification text (optional, like push)
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    com.plotline.backend.social.DisplayNames names;
+
+    /** "artyneon" → "ArtyNeon" in a notification */
+    private String shown(String username) {
+        return names != null && username != null ? names.of(username) : username;
+    }
+
     private void sendPush(String username, String title, String body, String destination) {
         if (push != null) push.send(username, new com.plotline.backend.push.PushService.Message(title, body, destination));
     }
@@ -106,7 +115,7 @@ public class CalendarAccessService {
             lock.unlock();
         }
 
-        sendPush(to, "Calendar invite", from + " wants to share calendars with you.", "calendar");
+        sendPush(to, "Calendar invite", shown(from) + " wants to share calendars with you.", "calendar");
         return invite;
     }
 

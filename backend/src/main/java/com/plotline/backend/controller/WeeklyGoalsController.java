@@ -93,20 +93,27 @@ public class WeeklyGoalsController {
       @PathVariable int taskId,
       @RequestBody Map<String, Boolean> request) throws IOException {
     boolean isCompleted = request.get("isCompleted");
-    boolean success = weeklyGoalsService.updateGoalCompletionInS3(username, taskId, isCompleted);
+    boolean share = shares(request);
+    boolean success = weeklyGoalsService.updateGoalCompletionInS3(username, taskId, isCompleted, share);
     if (success) {
       // a weekly goal made from a long-term step checks that step off too
       LinkedStep link = LinkedStep.of(weeklyGoalsService.findGoal(username, taskId));
       if (link != null) {
         LongTermStep step = longTermGoalsService.findStep(username, link.goalId, link.stepId);
         if (step != null && step.isCompleted() != isCompleted) {
-          longTermGoalsService.updateStepCompletionInS3(username, link.goalId, link.stepId, isCompleted);
+          longTermGoalsService.updateStepCompletionInS3(username, link.goalId, link.stepId, isCompleted, share);
         }
       }
       return ResponseEntity.ok("Task completion updated successfully!");
     } else {
       return ResponseEntity.status(500).body("Failed to update task completion.");
     }
+  }
+
+  // the app asks "Post to Chat?" when a goal is finished and sends "share": false for "Not now";
+  // older apps don't send it, so they keep posting. One answer covers a linked weekly goal and long-term step.
+  private static boolean shares(Map<String, Boolean> request) {
+    return !Boolean.FALSE.equals(request.get("share"));
   }
 
   /* LONG TERM GOALS */
@@ -144,7 +151,8 @@ public class WeeklyGoalsController {
       @RequestBody Map<String, Boolean> request) {
 
     boolean isCompleted = request.get("isCompleted");
-    boolean success = longTermGoalsService.updateStepCompletionInS3(username, goalId, stepId, isCompleted);
+    boolean share = shares(request);
+    boolean success = longTermGoalsService.updateStepCompletionInS3(username, goalId, stepId, isCompleted, share);
 
     if (success) {
       // ...and the other way round
@@ -152,7 +160,7 @@ public class WeeklyGoalsController {
       if (step != null && step.getWeeklyGoalId() != null) {
         TaskItem weekly = weeklyGoalsService.findGoal(username, step.getWeeklyGoalId());
         if (weekly != null && weekly.isCompleted() != isCompleted) {
-          weeklyGoalsService.updateGoalCompletionInS3(username, weekly.getId(), isCompleted);
+          weeklyGoalsService.updateGoalCompletionInS3(username, weekly.getId(), isCompleted, share);
         }
       }
       return ResponseEntity.ok("Step completion updated successfully!");
@@ -169,6 +177,14 @@ public class WeeklyGoalsController {
     } else {
       return ResponseEntity.status(500).body("Failed to reset long-term goals.");
     }
+  }
+
+  // delete one goal, active or archived
+  @DeleteMapping("/{username}/long-term/{goalId}")
+  public ResponseEntity<String> deleteLongTermGoal(@PathVariable String username, @PathVariable UUID goalId) {
+    return longTermGoalsService.deleteLongTermGoal(username, goalId)
+        ? ResponseEntity.ok("Long-term goal deleted.")
+        : ResponseEntity.status(404).body("Goal not found.");
   }
 
   @PutMapping("/{username}/long-term/{goalId}/archive")

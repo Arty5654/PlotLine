@@ -8,7 +8,6 @@ import java.time.temporal.WeekFields;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -30,9 +29,6 @@ import com.plotline.backend.service.S3Service;
 public class WeeklyRecapService {
     private static final Logger log = LoggerFactory.getLogger(WeeklyRecapService.class);
 
-    /** money moved to savings or investing isn't spending */
-    static final Set<String> NOT_SPENDING = Set.of("savings", "brokerage", "roth ira", "401k contribution",
-            "401(k) contribution", "emergency fund", "investments", "investing");
 
     private final JdbcTemplate jdbc;
     private final S3Service s3;
@@ -92,8 +88,11 @@ public class WeeklyRecapService {
         // the week's flexible spending against the flexible budget: fixed costs (rent, a car payment...)
         // aren't synced from the bank, so they're left out of both sides
         java.util.Set<String> fixed = fixedCosts.categories(username);
-        double budget = spendingTotal(withoutFixed(read("users/%s/weekly-budget-edited.json".formatted(username), "budget"), fixed));
-        if (budget == 0) budget = spendingTotal(withoutFixed(readMap("users/%s/weekly-budget.json".formatted(username)), fixed));
+        // the weekly budget is the monthly one × 12 ÷ 52, as everywhere else
+        double budget = com.plotline.backend.plan.BudgetFiles.perWeek(
+                spendingTotal(withoutFixed(read("users/%s/monthly-budget-edited.json".formatted(username), "budget"), fixed)));
+        if (budget == 0) budget = com.plotline.backend.plan.BudgetFiles.perWeek(
+                spendingTotal(withoutFixed(readMap("users/%s/monthly-budget.json".formatted(username)), fixed)));
         double spent = spendingTotal(withoutFixed(read("users/%s/costs/weekly/%s.json".formatted(username, week), "totals"), fixed));
         return text(spent, budget);
     }
@@ -121,7 +120,8 @@ public class WeeklyRecapService {
     static double spendingTotal(Map<String, Object> amounts) {
         double total = 0;
         for (var entry : amounts.entrySet()) {
-            if (NOT_SPENDING.contains(entry.getKey().toLowerCase(Locale.ROOT).strip())) continue;
+            // money moved to savings or investing (goal lines too) isn't spending
+            if (com.plotline.backend.plan.BudgetLines.isSaving(entry.getKey())) continue;
             if (entry.getValue() instanceof Number n) total += n.doubleValue();
         }
         return total;

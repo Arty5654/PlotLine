@@ -53,3 +53,16 @@ struct TrophyAlertTests {
         #expect(TrophyAlerts.newAwards([trophy("grocery-lists", level: 3)], seen: nil).isEmpty)
     }
 }
+
+struct ProfileSaveButtonTests {
+    @Test("Save Changes is on only after a change, and never before the profile has loaded")
+    func onlyWhenChanged() {
+        let loaded = ProfileFields(name: "Sam", birthday: "1999-04-02", city: "Ashburn")
+        #expect(!ProfileFields.canSave(loaded, saved: loaded))
+        #expect(ProfileFields.canSave(ProfileFields(name: "Samuel", birthday: "1999-04-02", city: "Ashburn"), saved: loaded))
+        #expect(ProfileFields.canSave(ProfileFields(name: "Sam", birthday: nil, city: "Ashburn"), saved: loaded))
+        #expect(ProfileFields.canSave(ProfileFields(name: "Sam", birthday: "1999-04-02", city: "Reston"), saved: loaded))
+        // the load failed: blank fields can't be saved over the real profile
+        #expect(!ProfileFields.canSave(ProfileFields(name: "", birthday: nil, city: ""), saved: nil))
+    }
+}

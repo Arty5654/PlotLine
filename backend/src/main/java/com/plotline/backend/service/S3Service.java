@@ -58,6 +58,20 @@ public class S3Service {
     }
   }
 
+  /** every key under a prefix (all pages) */
+  public java.util.List<String> listKeys(String prefix) {
+    java.util.List<String> keys = new java.util.ArrayList<>();
+    String token = null;
+    do {
+      ListObjectsV2Request.Builder req = ListObjectsV2Request.builder().bucket(bucketName).prefix(prefix);
+      if (token != null) req.continuationToken(token);
+      ListObjectsV2Response page = s3Client.listObjectsV2(req.build());
+      page.contents().forEach(o -> keys.add(o.key()));
+      token = Boolean.TRUE.equals(page.isTruncated()) ? page.nextContinuationToken() : null;
+    } while (token != null);
+    return keys;
+  }
+
   public void deleteFile(String fileName) {
     try {
       DeleteObjectRequest deleteObjectRequest = DeleteObjectRequest.builder()

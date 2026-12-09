@@ -2,13 +2,44 @@ import SwiftUI
 
 struct FriendsListSection: View {
     let friends: [String]
+    var loaded = true
+    var failed = false
     let onSelect: (String) -> Void
+
+    enum Content: Equatable { case friends, loading, failed, empty }
+
+    /// friends once there are any, else a spinner until the first answer, then "Couldn't load" or "No friends yet"
+    static func content(hasFriends: Bool, loaded: Bool, failed: Bool) -> Content {
+        if hasFriends { return .friends }
+        if failed { return .failed }
+        return loaded ? .empty : .loading
+    }
 
     var body: some View {
         VStack(spacing: PLSpacing.sm) {
             PLSectionHeader(title: friends.isEmpty ? "Friends" : "Friends (\(friends.count))")
 
-            if friends.isEmpty {
+            switch Self.content(hasFriends: !friends.isEmpty, loaded: loaded, failed: failed) {
+            case .loading:
+                ProgressView()
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                    .plCard()
+            case .failed:
+                VStack(spacing: 8) {
+                    Image(systemName: "wifi.exclamationmark")
+                        .font(.title2)
+                        .foregroundColor(PLColor.textSecondary)
+                    Text("Couldn't load your friends")
+                        .font(.headline)
+                    Text("Trying again…")
+                        .font(.subheadline)
+                        .foregroundColor(PLColor.textSecondary)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
+                .plCard()
+            case .empty:
                 VStack(spacing: 8) {
                     Image(systemName: "person.2")
                         .font(.title2)
@@ -23,7 +54,7 @@ struct FriendsListSection: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 8)
                 .plCard()
-            } else {
+            case .friends:
                 VStack(spacing: 0) {
                     ForEach(Array(friends.enumerated()), id: \.element) { index, friend in
                         if index > 0 { Divider().padding(.leading, 48) }
@@ -31,7 +62,7 @@ struct FriendsListSection: View {
                             HStack(spacing: 12) {
                                 FriendProfilePicture(username: friend)
                                     .frame(width: 36, height: 36)
-                                Text(friend)
+                                Text(Usernames.shown(friend))
                                     .foregroundColor(PLColor.textPrimary)
                                 Spacer()
                                 Image(systemName: "chevron.right")

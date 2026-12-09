@@ -141,7 +141,7 @@ public class LongTermGoalsService {
         && goal.getSteps().stream().allMatch(LongTermStep::isCompleted);
   }
 
-  public boolean updateStepCompletionInS3(String username, UUID goalId, UUID stepId, boolean isCompleted) {
+  public boolean updateStepCompletionInS3(String username, UUID goalId, UUID stepId, boolean isCompleted, boolean share) {
     username = normalize(username);
     try {
       String key = "users/" + username + "/long-term-goals.json";
@@ -177,7 +177,7 @@ public class LongTermGoalsService {
           String message = "Has completed the long-term goal \"" + goal.getTitle() + "\"!";
           boolean done = isDone(goal);
           if (done && !wasDone) {
-              chatMessageService.postOnce(username, message);
+              if (share) chatMessageService.postOnce(username, message); // they said yes to "Post to Chat?"
               userProfileService.incrementTrophy(username, "long-term-goals", 1);
           } else if (!done && wasDone) {
               chatMessageService.retract(username, message);
@@ -380,6 +380,12 @@ public class LongTermGoalsService {
       }
       return false;
     });
+  }
+
+  /** deletes one goal, active or archived; false if it isn't there (weekly goals made from its steps stay) */
+  public boolean deleteLongTermGoal(String username, UUID goalId) {
+    return modify(username, (active, archived) ->
+        active.removeIf(g -> goalId.equals(g.getId())) | archived.removeIf(g -> goalId.equals(g.getId())));
   }
 
   /** the step, or null if the goal or step no longer exists */

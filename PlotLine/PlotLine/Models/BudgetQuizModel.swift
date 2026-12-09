@@ -328,13 +328,21 @@ final class BudgetQuizModel: ObservableObject {
 
     // MARK: Derived
 
-    var finalCity: String { useDeviceLocation ? city : manualCity }
+    var finalCity: String { useDeviceLocation ? (usingSavedPlace ? manualCity : city) : manualCity }
+
+    /// Opening with saved answers, the phone's location is checked again, and the city is blank until
+    /// it answers (up to 8 seconds). Whatever it says, the saved place is what's used (it's the same,
+    /// or the saved one is kept), so meanwhile the saved place counts: the location step stays answered
+    /// and Update My Budget doesn't grey out.
+    @Published var checkingPhoneLocation = false
+    private var usingSavedPlace: Bool { checkingPhoneLocation && city.isEmpty && !manualCity.isEmpty }
 
     /// Opening with saved answers: where the phone is now (it used to show the saved city as "Detected").
     /// Same place: Use My Location stays on. Somewhere else: off, keeping the saved place, so a move
     /// saved from the compare screen isn't replaced.
     func phoneLocated(city: String, state: String) {
         guard city != "Permission", !city.isEmpty else { phoneLocationUnavailable(); return }
+        checkingPhoneLocation = false
         let phone = Self.place(city: city, state: state)
         self.city = phone.city
         self.state = phone.state
@@ -363,6 +371,7 @@ final class BudgetQuizModel: ObservableObject {
 
     /// location is off or didn't answer: the saved place, typed in
     func phoneLocationUnavailable() {
+        checkingPhoneLocation = false
         if !manualCity.isEmpty { useDeviceLocation = false }
     }
 
@@ -372,7 +381,7 @@ final class BudgetQuizModel: ObservableObject {
         return !useDeviceLocation && !city.isEmpty && city != "Permission"
             && (city.caseInsensitiveCompare(saved.city) != .orderedSame || state != saved.state)
     }
-    var finalState: String { useDeviceLocation ? state : manualState }
+    var finalState: String { useDeviceLocation ? (usingSavedPlace ? manualState : state) : manualState }
     var hasCar: Bool { carOwnership != "No Car" }
     var rents: Bool { housingSituation == "Renting" || housingSituation == "Live with Others" }
     var commutes: Bool { workArrangement == "office" || workArrangement == "hybrid" }
@@ -1048,7 +1057,8 @@ final class BudgetQuizModel: ObservableObject {
     }
 
     /// `overrides`: amounts changed on the review screen, kept exactly ("Rebuild with AI")
-    func build(overrides: [String: Double] = [:]) async throws -> Draft {
+    /// startingFrom: a budget to change only where the answers call for it (Compare Budgets), not to rebuild
+    func build(overrides: [String: Double] = [:], startingFrom: [String: Double] = [:]) async throws -> Draft {
         guard let url = URL(string: "\(BackendConfig.baseURLString)/api/llm/budget") else { throw URLError(.badURL) }
         var request = URLRequest(url: url)
         BackendConfig.addApiKey(to: &request)
@@ -1056,6 +1066,7 @@ final class BudgetQuizModel: ObservableObject {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         var body = payload()
         if !overrides.isEmpty { body["reviewOverrides"] = overrides }
+        if !startingFrom.isEmpty { body["startingBudget"] = startingFrom }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         request.timeoutInterval = 90
         let (data, response) = try await URLSession.shared.data(for: request)

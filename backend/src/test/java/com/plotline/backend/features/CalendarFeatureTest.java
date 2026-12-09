@@ -61,6 +61,39 @@ class CalendarFeatureTest extends FeatureTestBase {
     }
 
     @Test
+    @DisplayName("Delete All Events on a repeating event also deletes its dates that were changed on their own")
+    void deleteSeriesTakesDetachedDates() throws Exception {
+        User me = newUser();
+        Map<String, Object> series = event(me.name(), "Gym");
+        series.put("recurrence", "weekly");
+        series.put("excludedDates", List.of("2026-10-17"));
+        String seriesId = (String) series.get("id");
+        ok(postJson(me, "/calendar/create-event", series));
+
+        Map<String, Object> moved = event(me.name(), "Gym (moved)");
+        moved.put("startDate", "2026-10-18T18:00:00Z");
+        moved.put("endDate", "2026-10-18T19:00:00Z");
+        moved.put("detachedFrom", seriesId);
+        String movedId = (String) moved.get("id");
+        ok(postJson(me, "/calendar/create-event", moved));
+        Map<String, Object> other = event(me.name(), "Dinner");
+        ok(postJson(me, "/calendar/create-event", other));
+        assertThat(find(events(me), movedId).get("detachedFrom").asText()).isEqualTo(seriesId);
+
+        // deleting only the changed date leaves the series
+        Map<String, Object> moved2 = event(me.name(), "Gym (moved again)");
+        moved2.put("detachedFrom", seriesId);
+        ok(postJson(me, "/calendar/create-event", moved2));
+        ok(postJson(me, "/calendar/delete-event", Map.of("username", me.name(), "eventId", moved2.get("id"))));
+        assertThat(find(events(me), seriesId)).isNotNull();
+
+        ok(postJson(me, "/calendar/delete-event", Map.of("username", me.name(), "eventId", seriesId)));
+        assertThat(find(events(me), seriesId)).isNull();
+        assertThat(find(events(me), movedId)).isNull();
+        assertThat(find(events(me), (String) other.get("id"))).isNotNull();
+    }
+
+    @Test
     @DisplayName("Delete all events of one type (e.g. imported subscriptions) leaves the rest")
     void deleteByType() throws Exception {
         User me = newUser();

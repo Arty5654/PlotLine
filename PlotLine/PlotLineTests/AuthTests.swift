@@ -7,6 +7,8 @@
 
 import Testing
 import Foundation
+import SwiftUI
+import UIKit
 @testable import PlotLine
 
 @MainActor
@@ -142,5 +144,53 @@ struct ChangePasswordTests {
         let same = "Your new password must be different from your current password."
         #expect(ChangePasswordModalView.message(for: AuthError.custom(same), proof: .currentPassword) == same)
         #expect(ChangePasswordModalView.message(for: AuthError.custom(same), proof: .textCode) == same + " Send a new code to try again.")
+    }
+}
+
+// Return on a sign-up / sign-in field must hand the keyboard to the next field at once:
+// keys typed in the gap used to be lost ("not-an-email" became "il").
+@MainActor
+struct ChainedFieldTests {
+    private struct Harness: View {
+        enum Field { case username, email }
+        @State private var username = ""
+        @State private var email = ""
+        @State private var focus: Field? = .username
+
+        var body: some View {
+            VStack {
+                AuthField(icon: "person", placeholder: "Username", text: $username,
+                          focus: $focus, field: .username, onSubmit: { focus = .email })
+                AuthField(icon: "envelope", placeholder: "Email", text: $email,
+                          focus: $focus, field: .email)
+            }
+        }
+    }
+
+    private func textFields(in view: UIView) -> [ChainTextField] {
+        ((view as? ChainTextField).map { [$0] } ?? []) + view.subviews.flatMap(textFields)
+    }
+
+    @Test("Return moves the keyboard to the next field before the next key arrives")
+    func returnHandsOffAtOnce() async throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let host = UIHostingController(rootView: Harness())
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        try await Task.sleep(for: .milliseconds(500)) // first layout and the initial focus
+
+        let fields = textFields(in: host.view).sorted { $0.convert(CGPoint.zero, to: nil).y < $1.convert(CGPoint.zero, to: nil).y }
+        try #require(fields.count == 2)
+        let (user, mail) = (fields[0], fields[1])
+        #expect(user.isFirstResponder)
+
+        user.insertText("arty")
+        #expect(user.delegate?.textFieldShouldReturn?(user) == false)
+        #expect(mail.isFirstResponder) // synchronously, no SwiftUI round trip
+        mail.insertText("not-an-email")
+        #expect(mail.text == "not-an-email")
+        #expect(user.text == "arty")
     }
 }

@@ -229,6 +229,12 @@ public class UserProfileService {
         return profilePictureUrl(username);
   }
 
+  /** takes the user's picture off their profile; returns the address with no picture behind it */
+  public String removeProfilePicture(String username) {
+        photos.remove(normalize(username));
+        return profilePictureUrl(username);
+  }
+
   /** the picture's address (see ProfilePhotoStore.url) */
   public String profilePictureUrl(String username) {
         return photos.url(normalize(username));
@@ -389,21 +395,9 @@ public class UserProfileService {
             }
             trophy.setLevel(newLevel);
 
-            String levelName = "";
-            if (trophy.getLevel() == 1) {
-                levelName = "Bronze";
-            } else if (trophy.getLevel() == 2) {
-                levelName = "Silver";
-            } else if (trophy.getLevel() == 3) {
-                levelName = "Gold";
-            } else if (trophy.getLevel() == 4) {
-                levelName = "Diamond";
-            }
-
-
             if (newLevel > previousLevel) {
               trophy.setEarnedDate(ZonedDateTime.now(ZoneOffset.UTC).format(formatter));
-              announce(username, String.format("Earned the %s level of '%s' trophy!", levelName, trophy.getName()));
+              announce(username, earnedMessage(trophy, newLevel));
             }
 
             break;
@@ -491,7 +485,7 @@ public class UserProfileService {
             }
             if (newLevel > previousLevel) {
                 trophy.setEarnedDate(ZonedDateTime.now(ZoneOffset.UTC).format(formatter));
-                announce(username, String.format("Earned the %s level of '%s' trophy!", LEVEL_NAMES[newLevel], trophy.getName()));
+                announce(username, earnedMessage(trophy, newLevel));
             }
             // keep the best level reached: removing a subscription doesn't take a trophy away
             trophy.setLevel(Math.max(previousLevel, newLevel));
@@ -503,6 +497,20 @@ public class UserProfileService {
 }
 
   private static final String[] LEVEL_NAMES = {"", "Bronze", "Silver", "Gold", "Diamond"};
+
+  /**
+   * The chat post for reaching a level: "Earned the Gold level of 'Budget Boss' trophy!". A one-time
+   * trophy (Picture Perfect, Goal Setter: only its last threshold counts) has no levels to speak of, so
+   * it's "Earned the 'Picture Perfect' trophy!", like All-Around Achiever.
+   */
+  static String earnedMessage(Trophy trophy, int level) {
+    int[] t = trophy.getThresholds();
+    boolean oneTime = t.length > 1 && java.util.Arrays.stream(t, 0, t.length - 1).allMatch(x -> x == 0);
+    if (oneTime || level <= 0 || level >= LEVEL_NAMES.length) {
+        return String.format("Earned the '%s' trophy!", trophy.getName());
+    }
+    return String.format("Earned the %s level of '%s' trophy!", LEVEL_NAMES[level], trophy.getName());
+  }
 
   /** "Earned the Gold level of …" in the person's chat */
   private void announce(String username, String content) {

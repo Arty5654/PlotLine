@@ -36,6 +36,22 @@ struct BudgetCompareView: View {
     private let excluded: Set<String> = ["401(k)", "401(k) Contribution", "401k", "401k Contribution"]
     private var currentTotal: Double { currentBudget.filter { !excluded.contains($0.key) }.values.reduce(0, +) }
     private var projectedTotal: Double { (projection?.budget ?? [:]).filter { !excluded.contains($0.key) }.values.reduce(0, +) }
+    private var sameAsNow: Bool {
+        Self.unchanged(income: newIncome, city: newCity, state: newState,
+                       currentIncome: currentIncome, currentCity: currentCity, currentState: currentState)
+    }
+
+    /// the same income and place as the budget now: nothing to project (it used to rebuild the budget from
+    /// scratch and list every line that differed from the one they'd edited)
+    nonisolated static func unchanged(income: String, city: String, state: String,
+                                      currentIncome: Double?, currentCity: String, currentState: String) -> Bool {
+        guard let currentIncome, let typed = BudgetQuizModel.amount(income), abs(typed - currentIncome) < 0.5 else { return false }
+        let now = BudgetQuizModel.place(city: currentCity, state: currentState)
+        let typedPlace = BudgetQuizModel.place(city: city, state: state)
+        let newCity = typedPlace.city.isEmpty ? now.city : typedPlace.city
+        let newState = typedPlace.state.isEmpty ? now.state : typedPlace.state
+        return newCity.caseInsensitiveCompare(now.city) == .orderedSame && newState.caseInsensitiveCompare(now.state) == .orderedSame
+    }
 
     var body: some View {
         ScrollView {
@@ -47,7 +63,7 @@ struct BudgetCompareView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 inputs
-                if projection != nil { comparison }
+                if projection != nil && !sameAsNow { comparison }
                 if saved {
                     Label("Your budget was updated.", systemImage: "checkmark.circle.fill").foregroundColor(PLColor.success)
                 }
@@ -80,7 +96,9 @@ struct BudgetCompareView: View {
                 Spacer()
                 VStack(alignment: .leading, spacing: 4) {
                     Text("New income").font(.caption).foregroundColor(PLColor.textSecondary)
-                    TextField("e.g. 90000", text: $newIncome)
+                    // shows 72,000 like the quiz; the value itself stays plain digits
+                    TextField("e.g. 90,000", text: Binding(get: { MoneyText.grouped(newIncome) },
+                                                           set: { newIncome = MoneyText.digits($0) }))
                         .keyboardType(.decimalPad)
                         .textFieldStyle(.roundedBorder)
                         .frame(maxWidth: 150)
@@ -103,7 +121,11 @@ struct BudgetCompareView: View {
                 Text(projecting ? "Building…" : "Show Projection").frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
-            .disabled(projecting || currentIncome == nil || (BudgetQuizModel.amount(newIncome) ?? 0) <= 0)
+            .disabled(projecting || currentIncome == nil || (BudgetQuizModel.amount(newIncome) ?? 0) <= 0 || sameAsNow)
+            if sameAsNow && currentIncome != nil {
+                Text("This is your income and place now. Change either one to see how your budget would change.")
+                    .font(.caption).foregroundColor(PLColor.textSecondary)
+            }
         }
         .plCard()
     }
@@ -196,8 +218,10 @@ struct BudgetCompareView: View {
             model.manualCity = place.city.isEmpty ? currentCity : place.city
             model.manualState = place.state.isEmpty ? currentState : place.state
         }
+        // their budget as it is (their edits, the lines they removed): only what the new income or place changes moves
+        if !currentBudget.isEmpty { model.exactCategories = Array(currentBudget.keys) }
         do {
-            projection = try await model.build()
+            projection = try await model.build(startingFrom: currentBudget)
         } catch {
             self.error = (error as? AILimitError)?.message ?? "Couldn't build the projection. Please try again."
         }

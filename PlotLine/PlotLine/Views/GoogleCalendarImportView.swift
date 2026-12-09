@@ -84,6 +84,7 @@ struct GoogleCalendarImportView: View {
                     }
                 }
                 .pickerStyle(.inline)
+                .labelsHidden() // the section says what it is; a label row looked like a fourth choice
             }
 
             Section {

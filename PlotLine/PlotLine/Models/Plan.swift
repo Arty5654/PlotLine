@@ -69,7 +69,10 @@ struct SavingsGoal: Codable, Identifiable, Equatable {
     /// how much a month to reach the target by the date (nil without a date, or once reached)
     func monthlyNeeded(saved: Double, now: Date = Date()) -> Double? {
         guard let targetDate, let date = Plan.day(targetDate), saved < target else { return nil }
-        let months = max(1, Calendar.current.dateComponents([.month], from: now, to: date).month ?? 1)
+        // to the end of the target day: from Dec 8 to Mar 8 is 3 months (December, January, February),
+        // as "Can I afford it?" counts them
+        let end = Calendar.current.date(byAdding: .day, value: 1, to: Calendar.current.startOfDay(for: date)) ?? date
+        let months = max(1, Calendar.current.dateComponents([.month], from: now, to: end).month ?? 1)
         return (target - saved) / Double(months)
     }
 }
@@ -89,6 +92,7 @@ struct Debt: Codable, Identifiable, Equatable {
     var minPayment: Double                 // per month
     var linkedAccountId: String?           // a linked card or loan: its balance is used
     var dueDate: String?                   // the next payment, "2026-12-01" (a loan that starts later isn't budgeted yet)
+    var goalId: String?                    // the long-term goal it's for ("Pay off my credit card"): the goal shows its payoff
 
     /// payments start more than ~6 weeks from now (a new grad's grace period): no budget line yet
     func startsLater(now: Date = Date()) -> Bool {
@@ -220,6 +224,11 @@ struct PayoffResult: Equatable {
 enum DebtPayoff {
     static let maxMonths = 600
 
+    /// The debt-free month as every screen shows it: "Jan 2031" (Plan tab, Plan card, planner)
+    static func monthLabel(_ date: Date) -> String {
+        date.formatted(.dateTime.month(.abbreviated).year())
+    }
+
     /// Month by month: interest is added, every debt gets its minimum, and the extra (plus the
     /// minimums of debts already paid off) goes to the strategy's next target.
     /// `rollover: false` is "minimums only": paid-off debts' minimums aren't reused.
@@ -270,9 +279,72 @@ enum DebtPayoff {
         }
     }
 
+    /// Avalanche and Snowball end the same way (one debt, or the same order either way): one row is enough
+    static func methodsAgree(_ debts: [Debt], extra: Double) -> Bool {
+        simulate(debts, extra: extra, strategy: .avalanche) == simulate(debts, extra: extra, strategy: .snowball)
+    }
+
+    /// paying only the minimums ends the same as the plan (no extra, and no minimum to roll over)
+    static func minimumsOnlyMatches(_ debts: [Debt], extra: Double) -> Bool {
+        simulate(debts, extra: 0, strategy: .avalanche, rollover: false) == simulate(debts, extra: extra, strategy: .avalanche)
+    }
+
+    /// months from now until one debt is paid off with the plan's extra (nil: never at these payments)
+    static func payoffMonth(of id: String, in debts: [Debt], extra: Double, strategy: DebtStrategy = .avalanche) -> Int? {
+        simulate(debts, extra: extra, strategy: strategy).order.first { $0.id == id }?.month
+    }
+
+    /// a goal named like "Pay off my credit card" or "Student loans": offer to link a debt to it
+    static func looksLikeDebtGoal(_ title: String) -> Bool {
+        let t = title.lowercased()
+        return ["pay off", "payoff", "pay down", "debt", "loan", "credit card"].contains { t.contains($0) }
+    }
+
     /// a debt whose minimum doesn't cover its interest never shrinks
     static func minimumTooLow(_ debt: Debt) -> Bool {
         debt.balance > 0 && debt.minPayment <= debt.balance * debt.apr / 100 / 12
+    }
+}
+
+/// What a long-term goal linked to a debt says about its payoff ("Pay off my credit card")
+enum DebtGoalSummary {
+    struct Lines: Equatable {
+        var payoff: String
+        var target: String?
+        var onTrack: Bool?
+    }
+
+    /// `month`: months from now until the debt is paid off (0: already, nil: never at these payments);
+    /// `byAvalanche`: the methods disagree for this debt, so say which one the date is for
+    static func lines(month: Int?, target: Date?, byAvalanche: Bool = false,
+                      now: Date = Date(), calendar: Calendar = .current) -> Lines {
+        guard let month else {
+            return Lines(payoff: "At these payments it never gets paid off. Raise the minimum or add an extra amount.")
+        }
+        guard month > 0, let payoff = calendar.date(byAdding: .month, value: month, to: now) else {
+            return Lines(payoff: "Paid off 🎉")
+        }
+        let method = byAvalanche ? " with Avalanche" : ""
+        let payoffLine = "Paid off by \(monthYear(payoff, calendar))\(method) at your current payments (\(month) month\(month == 1 ? "" : "s"))."
+        guard let target else { return Lines(payoff: payoffLine) }
+        let late = monthsBetween(target, payoff, calendar)
+        if late <= 0 {
+            return Lines(payoff: payoffLine, target: "On track for your \(monthYear(target, calendar)) target.", onTrack: true)
+        }
+        return Lines(payoff: payoffLine, target: "\(late) month\(late == 1 ? "" : "s") after your \(monthYear(target, calendar)) target.", onTrack: false)
+    }
+
+    /// whole calendar months from `a`'s month to `b`'s month
+    static func monthsBetween(_ a: Date, _ b: Date, _ calendar: Calendar) -> Int {
+        let ca = calendar.dateComponents([.year, .month], from: a), cb = calendar.dateComponents([.year, .month], from: b)
+        return ((cb.year ?? 0) - (ca.year ?? 0)) * 12 + ((cb.month ?? 0) - (ca.month ?? 0))
+    }
+
+    private static func monthYear(_ date: Date, _ calendar: Calendar) -> String {
+        var style = Date.FormatStyle.dateTime.month(.abbreviated).year()
+        style.calendar = calendar
+        style.timeZone = calendar.timeZone
+        return date.formatted(style)
     }
 }
 
@@ -324,5 +396,20 @@ enum RentCheck {
         if share <= 0.30 { return .standard }
         if share <= 0.35 { return .tight }
         return .tooMuch
+    }
+
+    /// the "Doable" headline: "right at" only when it rounds to 30%, else "under" (28% was called "right at")
+    static func standardTitle(share: Double) -> String {
+        Int((share * 100).rounded()) >= 30 ? "Doable: right at the 30% rule" : "Doable: under the 30% rule"
+    }
+
+    /// the budget's rent line ("Rent", "Rent/Mortgage", "Mortgage"), to start the check from
+    static func budgetRent(_ budget: [String: Double]?) -> Double? {
+        guard let budget else { return nil }
+        let match = budget.first { key, value in
+            let k = key.lowercased()
+            return value > 0 && !k.contains("insurance") && (k == "rent" || k.hasPrefix("rent") || k.contains("mortgage"))
+        }
+        return match?.value
     }
 }

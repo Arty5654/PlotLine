@@ -27,6 +27,7 @@ import org.springframework.web.context.WebApplicationContext;
 import java.io.IOException;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -110,6 +111,36 @@ class GroceryListControllerTest {
         it.setName(name);
         it.setQuantity(1);
         return it;
+    }
+
+    // ── From a meal ─────────────────────────────────────────────────────────────
+
+    @Test
+    @DisplayName("POST /generate-from-meal names a modified list after its recipe, not \"(Modified for dietary restrictions)\"")
+    void generateFromMeal_modifiedListUsesTheRecipeName() throws Exception {
+        when(dietaryRestrictionsService.getDietaryRestrictions("alice")).thenReturn(new com.plotline.backend.dto.DietaryRestrictions());
+        when(openAIService.generateGroceryListFromMeal(anyString(), any(com.plotline.backend.dto.DietaryRestrictions.class))).thenReturn("""
+                {"modifications": "Swapped ricotta for cashew cream", "items": [{"name": "Lasagna Noodles", "quantity": 1}],
+                 "meal": {"mealName": "Vegan Lasagna", "ingredients": ["1 box noodles"], "recipe": ["Step 1: Boil"]}}""");
+        when(groceryListService.generateGroceryListFromMeal(anyString(), anyString(), anyString(), anyString())).thenReturn("L1");
+
+        mockMvc.perform(post("/api/groceryLists/generate-from-meal")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"mealName\": \"Lasagna\", \"username\": \"alice\"}"))
+                .andExpect(status().isOk());
+
+        org.mockito.Mockito.verify(groceryListService)
+                .generateGroceryListFromMeal(eq("Vegan Lasagna"), eq("alice"), anyString(), eq("meal"));
+    }
+
+    @Test
+    @DisplayName("listNameForMeal falls back to the typed name without a recipe name")
+    void listNameForMeal_fallsBack() throws Exception {
+        assertEquals("Beef Tacos", GroceryListController.listNameForMeal(" Beef Tacos ", null));
+        assertEquals("Beef Tacos", GroceryListController.listNameForMeal("Beef Tacos",
+                objectMapper.readTree("{\"mealName\": \"  \"}")));
+        assertEquals("Classic Beef Tacos", GroceryListController.listNameForMeal("tacos",
+                objectMapper.readTree("{\"mealName\": \"Classic Beef Tacos\"}")));
     }
 
     // ── Create ──────────────────────────────────────────────────────────────────

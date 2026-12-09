@@ -101,6 +101,8 @@ struct BudgetQuizView: View {
         }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .principal) { Text("Budget Quiz").font(.headline) } }
+        // leaving mid-build would drop the budget it's making
+        .navigationBarBackButtonHidden(building)
         .tint(PLColor.accent)
         .task {
             guard !isPreview else { return }
@@ -110,6 +112,7 @@ struct BudgetQuizView: View {
                 // check where the phone is now (the saved city isn't "detected")
                 model.city = ""
                 model.state = ""
+                model.checkingPhoneLocation = true
                 locationManager.requestLocation { city, state in model.phoneLocated(city: city, state: state) }
                 Task {
                     try? await Task.sleep(nanoseconds: 8_000_000_000)
@@ -195,11 +198,15 @@ struct BudgetQuizView: View {
                 if model.hasSavedQuiz {
                     Menu {
                         ForEach(steps) { step in
-                            Button(step.title) { model.step = step }
+                            Button { go(to: step) } label: {
+                                // the step they're on is ticked
+                                if step == model.step { Label(step.title, systemImage: "checkmark") } else { Text(step.title) }
+                            }
                         }
                     } label: {
                         Label("Jump to", systemImage: "list.bullet").font(.caption.weight(.semibold))
                     }
+                    .disabled(building)
                 }
             }
         }
@@ -234,6 +241,8 @@ struct BudgetQuizView: View {
         .padding(.horizontal, PLSpacing.lg)
         .padding(.vertical, 10)
         .background(.bar)
+        // nothing to page to while the budget is being built
+        .disabled(building)
     }
 
     private var buildTitle: String { model.hasSavedQuiz ? "Update My Budget" : "Build My Budget" }
@@ -423,11 +432,13 @@ struct BudgetQuizView: View {
             if !text.wrappedValue.isEmpty {
                 Text(title).font(.caption).foregroundColor(PLColor.textSecondary)
             }
-            TextField(title, text: text)
+            // shows 72,000 while the answer itself stays plain digits (the server reads it as a number)
+            TextField(title, text: Binding(get: { MoneyText.grouped(text.wrappedValue) },
+                                           set: { text.wrappedValue = MoneyText.digits($0) }))
                 .keyboardType(.decimalPad)
                 .textFieldStyle(.roundedBorder)
                 .onChange(of: text.wrappedValue) { _, v in
-                    let filtered = v.filter { "0123456789.".contains($0) }
+                    let filtered = MoneyText.digits(v)
                     if filtered != v { text.wrappedValue = filtered }
                 }
         }
@@ -613,7 +624,8 @@ struct BudgetQuizView: View {
             }
             Text("Health, dental and vision insurance per paycheck (through work)")
                 .font(.subheadline.weight(.semibold)).padding(.top, 4)
-            HStack(spacing: PLSpacing.sm) {
+            // bottom-aligned: a filled field grows a small label on top, and the boxes should still line up
+            HStack(alignment: .bottom, spacing: PLSpacing.sm) {
                 moneyField("Health", $model.healthPerCheck)
                 moneyField("Dental", $model.dentalPerCheck)
                 moneyField("Vision", $model.visionPerCheck)
@@ -1348,3 +1360,30 @@ private extension View {
 #endif
 
 #Preview { NavigationStack { BudgetQuizView().environmentObject(CalendarViewModel()) } }
+
+/// Typed money amounts: shown with thousands commas, kept as plain digits.
+enum MoneyText {
+    /// only digits and one decimal point: "72,000" → "72000"
+    nonisolated static func digits(_ text: String) -> String {
+        var out = "", sawPoint = false
+        for c in text {
+            if c.isASCII && c.isNumber { out.append(c) }
+            else if c == ".", !sawPoint { sawPoint = true; out.append(c) }
+        }
+        return out
+    }
+
+    /// "72000" → "72,000"; "1234.5" → "1,234.5"; what's typed after the point is kept as is
+    nonisolated static func grouped(_ text: String) -> String {
+        let plain = digits(text)
+        let parts = plain.split(separator: ".", maxSplits: 1, omittingEmptySubsequences: false)
+        guard let whole = parts.first, !whole.isEmpty else { return plain }
+        var grouped = ""
+        for (i, c) in whole.reversed().enumerated() {
+            if i > 0 && i % 3 == 0 { grouped.append(",") }
+            grouped.append(c)
+        }
+        grouped = String(grouped.reversed())
+        return parts.count > 1 ? grouped + "." + parts[1] : grouped
+    }
+}

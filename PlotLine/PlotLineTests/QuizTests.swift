@@ -252,10 +252,22 @@ struct RebalanceTests {
         #expect(r.stillOver == 0)
         #expect(r.budget["Rent"] == 1500)
         #expect(r.budget["Groceries"] == 400)
-        #expect(r.budget["Eating Out"] == 333)              // 400 − 100 × 2/3, rounded down
-        #expect(r.budget["Shopping"] == 166)
+        #expect(r.budget["Eating Out"] == 333)              // 400 − 100 × 2/3, the odd dollar to the bigger share
+        #expect(r.budget["Shopping"] == 167)
         #expect(r.budget["Savings"] == 600)
-        #expect(r.budget.values.reduce(0, +) <= 3000)
+        #expect(r.budget.values.reduce(0, +) == 3000)       // exactly $100 off, not a dollar more per line
+    }
+
+    @Test("The demo: $38.69 over is fixed by cutting $39, not $41, so nothing is left unassigned")
+    func cutsOnlyWhatsNeeded() {
+        let budget: [String: Double] = ["Rent": 1650, "Gas": 100, "Groceries": 350, "Eating Out": 211, "Shopping": 157,
+                                        "Entertainment": 98, "Subscriptions": 27, "Savings": 2036]
+        let takeHome = budget.values.reduce(0, +) - 38.69
+        let r = BudgetReview.rebalance(budget, takeHome: takeHome, locked: ["Rent", "Gas"], savingsFloor: 0)
+        let cut = budget.values.reduce(0, +) - r.budget.values.reduce(0, +)
+        #expect(cut == 39)
+        #expect(r.stillOver == 0)
+        #expect(takeHome - r.budget.values.reduce(0, +) < 1)
     }
 
     @Test("Then savings, but never below the plan's floor; what can't fit is reported")
@@ -355,8 +367,10 @@ struct QuizAdditionsTests {
 
     @Test("An unfinished quiz comes back: answers, step, subscriptions and the commute")
     func draft() {
+        // tests run inside the app on the simulator: put back whoever is signed in there
+        let signedIn = UserDefaults.standard.string(forKey: "loggedInUsername")
         UserDefaults.standard.set("draft-test-user", forKey: "loggedInUsername")
-        defer { UserDefaults.standard.removeObject(forKey: "loggedInUsername") }
+        defer { UserDefaults.standard.set(signedIn, forKey: "loggedInUsername") }
         let model = BudgetQuizModel()
         model.clearDraft()
         model.yearlyIncome = "58000"
@@ -793,8 +807,10 @@ struct EverythingSavesTests {
 struct DraftFuelPriceTests {
     @Test("Resuming an unfinished quiz looks the gas price up again unless they typed it")
     func resume() {
+        // tests run inside the app on the simulator: put back whoever is signed in there
+        let signedIn = UserDefaults.standard.string(forKey: "loggedInUsername")
         UserDefaults.standard.set("draft-fuel-user", forKey: "loggedInUsername")
-        defer { UserDefaults.standard.removeObject(forKey: "loggedInUsername") }
+        defer { UserDefaults.standard.set(signedIn, forKey: "loggedInUsername") }
         let model = BudgetQuizModel()
         model.setLookedUpFuelPrice(3.45, fromEIA: false)
         model.saveDraft()
@@ -945,6 +961,35 @@ struct LocationOnOpenTests {
         denied.restore(["city": "Hunt Valley", "state": "MD", "useDeviceLocation": true])
         denied.phoneLocated(city: "Permission", state: "Denied")
         #expect(!denied.useDeviceLocation && denied.finalCity == "Hunt Valley")
+    }
+
+    @Test("While the phone's location is checked again, the saved place counts, so Update My Budget isn't greyed out")
+    func savedPlaceWhileChecking() {
+        let model = BudgetQuizModel()
+        model.restore(["city": "Hunt Valley", "state": "MD", "useDeviceLocation": true, "yearlyIncome": 80000])
+        // what opening the quiz does before asking the phone
+        model.city = ""
+        model.state = ""
+        model.checkingPhoneLocation = true
+        #expect(model.finalCity == "Hunt Valley" && model.finalState == "MD")
+        #expect(model.canLeave(.location))
+
+        model.phoneLocated(city: "Ashburn", state: "VA")
+        #expect(!model.checkingPhoneLocation)
+        #expect(model.finalCity == "Hunt Valley")     // somewhere else: the saved place is kept
+
+        let noAnswer = BudgetQuizModel()
+        noAnswer.restore(["city": "Hunt Valley", "state": "MD", "useDeviceLocation": true])
+        noAnswer.city = ""
+        noAnswer.state = ""
+        noAnswer.checkingPhoneLocation = true
+        noAnswer.phoneLocationUnavailable()
+        #expect(!noAnswer.checkingPhoneLocation && noAnswer.finalCity == "Hunt Valley")
+
+        // a first quiz with nothing saved still waits for the phone
+        let fresh = BudgetQuizModel()
+        fresh.useDeviceLocation = true
+        #expect(!fresh.canLeave(.location))
     }
 }
 

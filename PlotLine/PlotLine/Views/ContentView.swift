@@ -21,6 +21,8 @@ struct ContentView: View {
     @State private var isFriendsPresented = false
     @State private var navigateToCalendar = false
     @State private var navigateToNutrition = false
+    /// Nutrition opens straight into its goal quiz (from the Get Started card)
+    @State private var nutritionOpensGoals = false
     @State private var navigateToBudget = false
     /// the Budget page's tab to open ("Plan" from the monthly savings reminder)
     @State private var budgetTab = "Budgeting"
@@ -85,7 +87,7 @@ struct ContentView: View {
                         if getStarted.showsCard {
                             GetStartedCard(model: getStarted,
                                            openQuiz: { navigateToQuiz = true },
-                                           openBudget: { navigateToBudget = true },
+                                           openNutritionGoals: { nutritionOpensGoals = true; navigateToNutrition = true },
                                            openGoals: { navigateToGoals = true },
                                            openFriends: { isFriendsPresented = true })
                                 .transition(.opacity)
@@ -156,8 +158,9 @@ struct ContentView: View {
                     .environmentObject(friendsVM)
             }
             .navigationDestination(isPresented: $navigateToNutrition) {
-                NutritionView()
+                NutritionView(opensGoals: nutritionOpensGoals)
             }
+            .onChange(of: navigateToNutrition) { _, open in if !open { nutritionOpensGoals = false } }
             .navigationDestination(isPresented: $navigateToBudget) {
                 BudgetView(initialTab: budgetTab).environmentObject(calendarVM)
             }
@@ -306,7 +309,11 @@ struct CalendarWidget: View {
 
                 let todayEvents = viewModel.eventsOnDay(Date())
 
-                if todayEvents.isEmpty {
+                if todayEvents.isEmpty && viewModel.eventsLoadFailed {
+                    CardLoadFailed(what: "your calendar")
+                } else if todayEvents.isEmpty && !viewModel.eventsLoaded {
+                    HStack { Spacer(); ProgressView(); Spacer() }.padding(.vertical, 6)
+                } else if todayEvents.isEmpty {
                     Text("Nothing on the books today.")
                         .foregroundColor(PLColor.textSecondary)
                         .italic()
@@ -379,8 +386,8 @@ struct SpendingPreviewWidget: View {
                 Text(errorText).foregroundColor(.red).font(.footnote)
             } else {
                 Chart {
-                    // Area
-                    ForEach(points) { p in
+                    // Area (days so far only: a day that hasn't come yet isn't $0)
+                    ForEach(shownPoints) { p in
                         AreaMark(
                             x: .value("Day", p.date),
                             y: .value("Spent", p.total)
@@ -389,7 +396,7 @@ struct SpendingPreviewWidget: View {
                         .foregroundStyle(Color.blue.opacity(0.18))
                     }
                     // Line
-                    ForEach(points) { p in
+                    ForEach(shownPoints) { p in
                         LineMark(
                             x: .value("Day", p.date),
                             y: .value("Spent", p.total)
@@ -399,7 +406,7 @@ struct SpendingPreviewWidget: View {
                         .foregroundStyle(.blue)
                     }
                     // Points
-                    ForEach(points) { p in
+                    ForEach(shownPoints) { p in
                         PointMark(
                             x: .value("Day", p.date),
                             y: .value("Spent", p.total)
@@ -420,9 +427,18 @@ struct SpendingPreviewWidget: View {
                     }
                 }
                 .chartYAxis { AxisMarks(position: .leading) }
-                .chartXScale(range: .plotDimension(padding: 12))
+                // the whole week stays on the axis, so the line ends at today with the rest of the week ahead
+                .chartXScale(domain: weekDomain, range: .plotDimension(padding: 12))
+                // a week with nothing spent sits on $0 with dollar values beside it, not mid-chart
+                .chartYScale(domain: Self.yDomain(for: shownPoints))
                 .frame(height: 180)
                 .animation(.easeInOut, value: points.count)   // <— no Equatable requirement
+
+                if shownPoints.allSatisfy({ $0.total == 0 }) {
+                    Text("No spending logged this week yet.")
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
+                }
             }
         }
         .task(id: reloadTrigger) { await reloadWeek() }
@@ -451,25 +467,49 @@ struct SpendingPreviewWidget: View {
         }
     }
 
-    // Derive current week's daily spending from the monthly file
+    /// the days so far this week (today included): later days aren't drawn as $0
+    var shownPoints: [DayPoint] { Self.daysSoFar(points, now: Date()) }
+
+    private var weekDomain: ClosedRange<Date> {
+        guard let first = points.first?.date, let last = points.last?.date, first < last else {
+            let start = Calendar.current.startOfWeek(for: Date())
+            return start...(Calendar.current.date(byAdding: .day, value: 6, to: start) ?? start)
+        }
+        return first...last
+    }
+
+    static func daysSoFar(_ points: [DayPoint], now: Date, calendar: Calendar = .current) -> [DayPoint] {
+        let today = calendar.startOfDay(for: now)
+        return points.filter { calendar.startOfDay(for: $0.date) <= today }
+    }
+
+    /// from $0 up: past the week's most with a little headroom, and $0–$50 when nothing's been spent
+    static func yDomain(for points: [DayPoint]) -> ClosedRange<Double> {
+        let most = points.map(\.total).max() ?? 0
+        return 0...(most > 0 ? most * 1.1 : 50)
+    }
+
+    // Derive current week's daily spending from the monthly files (both months when the week spans two)
     private func fetchCurrentWeekSeries() async throws -> [DayPoint] {
         let cal = Calendar.current
         let weekStart = cal.startOfWeek(for: Date())
+        let days = (0..<7).compactMap { cal.date(byAdding: .day, value: $0, to: weekStart) }
         let f = DateFormatter(); f.calendar = .init(identifier: .gregorian); f.dateFormat = "yyyy-MM"
-        let monthStr = f.string(from: Date())
-
-        guard let url = URL(string: "\(BackendConfig.baseURLString)/api/costs/monthly/\(username)?month=\(monthStr)") else {
-            return []
-        }
-        var request = URLRequest(url: url)
-        BackendConfig.addApiKey(to: &request)
-        let (data, _) = try await URLSession.shared.data(for: request)
+        var months: [String] = []
+        for d in days where !months.contains(f.string(from: d)) { months.append(f.string(from: d)) }
 
         struct Period: Decodable { let days: [String:[String:Double]]? }
-        let period = try JSONDecoder().decode(Period.self, from: data)
-
-        let days = (0..<7).compactMap { cal.date(byAdding: .day, value: $0, to: weekStart) }
-        let dayMap = period.days ?? [:]
+        var dayMap: [String: [String: Double]] = [:]
+        for month in months {
+            guard let url = URL(string: "\(BackendConfig.baseURLString)/api/costs/monthly/\(username)?month=\(month)") else {
+                return []
+            }
+            var request = URLRequest(url: url)
+            BackendConfig.addApiKey(to: &request)
+            let (data, _) = try await URLSession.shared.data(for: request)
+            let period = try JSONDecoder().decode(Period.self, from: data)
+            dayMap.merge(period.days ?? [:]) { current, _ in current }
+        }
 
         return days.map { d in
             let key = d.ymd()
@@ -478,7 +518,7 @@ struct SpendingPreviewWidget: View {
         }
     }
 
-    private struct DayPoint: Identifiable {
+    struct DayPoint: Identifiable {
         let id = UUID()
         let date: Date
         let total: Double
@@ -486,12 +526,24 @@ struct SpendingPreviewWidget: View {
 }
 
 
+/// A dashboard card's "didn't load" line (like Weekly Spending's), in place of "No … yet".
+/// Cards load again when the app comes back to the front.
+private struct CardLoadFailed: View {
+    let what: String
+    var body: some View {
+        Text("Couldn’t load \(what).")
+            .foregroundColor(.red)
+            .font(.footnote)
+    }
+}
+
 // MARK: - Goals Widget (weekly goals first, then long-term goals with their progress)
 struct GoalsWidget: View {
     @EnvironmentObject var calendarVM: CalendarViewModel
     @State private var tasks: [TaskItem] = []
     @State private var longTermGoals: [LongTermGoal] = []
     @State private var isLoading = true
+    @State private var loadFailed = false
     let username = UserDefaults.standard.string(forKey: "loggedInUsername") ?? "Guest"
 
     private enum Row: Identifiable {
@@ -507,6 +559,14 @@ struct GoalsWidget: View {
 
     private var rows: [Row] { tasks.map(Row.weekly) + longTermGoals.map(Row.longTerm) }
 
+    /// Goals opens on the goal's tab with that goal open (the same way a goal reminder does)
+    private func open(_ row: Row) {
+        switch row {
+        case .weekly(let t): GoalsRouter.shared.request = .init(tab: .weekly, goalId: String(t.id))
+        case .longTerm(let g): GoalsRouter.shared.request = .init(tab: .longTerm, goalId: g.id.uuidString)
+        }
+    }
+
     var body: some View {
         NavigationLink { GoalsView().environmentObject(calendarVM) } label: {
             VStack(alignment: .leading, spacing: PLSpacing.sm) {
@@ -519,6 +579,8 @@ struct GoalsWidget: View {
 
                 if isLoading {
                     HStack { Spacer(); ProgressView(); Spacer() }.padding(.vertical, 6)
+                } else if rows.isEmpty && loadFailed {
+                    CardLoadFailed(what: "your goals")
                 } else if rows.isEmpty {
                     Text("No goals yet")
                         .foregroundColor(PLColor.textSecondary)
@@ -528,25 +590,33 @@ struct GoalsWidget: View {
                 } else {
                     VStack(alignment: .leading, spacing: PLSpacing.sm) {
                         ForEach(Array(rows.prefix(3))) { row in
-                            switch row {
-                            case .weekly(let t):
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(t.name).font(.body)
-                                    Text("Due: \(formatDate(t.dueDate))")
-                                        .font(.caption).foregroundColor(PLColor.textSecondary)
-                                }
-                            case .longTerm(let g):
-                                let done = g.completedSteps
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(g.title).font(.body)
-                                    if !g.steps.isEmpty {
-                                        ProgressView(value: Double(done), total: Double(g.steps.count))
-                                            .tint(PLColor.success)
-                                        Text("\(done) of \(g.steps.count) steps")
-                                            .font(.caption).foregroundColor(PLColor.textSecondary)
+                            // a goal opens itself, on its own tab (the card's other space opens Goals)
+                            Button { open(row) } label: {
+                                Group {
+                                    switch row {
+                                    case .weekly(let t):
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(t.name).font(.body)
+                                            Text("Due: \(formatDate(t.dueDate))")
+                                                .font(.caption).foregroundColor(PLColor.textSecondary)
+                                        }
+                                    case .longTerm(let g):
+                                        let done = g.completedSteps
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            Text(g.title).font(.body)
+                                            if !g.steps.isEmpty {
+                                                ProgressView(value: Double(done), total: Double(g.steps.count))
+                                                    .tint(PLColor.success)
+                                                Text(LongTermGoal.stepsLabel(done, of: g.steps.count))
+                                                    .font(.caption).foregroundColor(PLColor.textSecondary)
+                                            }
+                                        }
                                     }
                                 }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
                             }
+                            .buttonStyle(PlainButtonStyle())
                         }
                         if rows.count > 3 {
                             Text("+ \(rows.count - 3) more")
@@ -577,6 +647,7 @@ struct GoalsWidget: View {
             // a failed load keeps what was showing rather than claiming there are no goals
             if let w { self.tasks = w }
             if let l { self.longTermGoals = l }
+            self.loadFailed = w == nil || l == nil
             self.isLoading = false
         }
     }
@@ -609,6 +680,7 @@ struct GoalsWidget: View {
 struct GroceryListWidget: View {
     @State private var groceryLists: [GroceryList] = []
     @State private var isLoading = false
+    @State private var loadFailed = false
     let username = UserDefaults.standard.string(forKey: "loggedInUsername") ?? "UnknownUser"
 
     var body: some View {
@@ -622,6 +694,8 @@ struct GroceryListWidget: View {
 
             if isLoading {
                 HStack { Spacer(); ProgressView(); Spacer() }.padding(.vertical, 6)
+            } else if groceryLists.isEmpty && loadFailed {
+                CardLoadFailed(what: "your grocery lists")
             } else if groceryLists.isEmpty {
                 Text("No active grocery lists")
                     .foregroundColor(PLColor.textSecondary)
@@ -655,9 +729,10 @@ struct GroceryListWidget: View {
         await MainActor.run { isLoading = true }
         do {
             let lists = try await GroceryListAPI.getGroceryLists(username: username)
-            await MainActor.run { self.groceryLists = lists; self.isLoading = false }
+            await MainActor.run { self.groceryLists = lists; self.loadFailed = false; self.isLoading = false }
         } catch {
-            await MainActor.run { self.isLoading = false }
+            // keeps what was showing; with nothing showing, says it didn't load
+            await MainActor.run { self.loadFailed = !AppBanner.isCancellation(error); self.isLoading = false }
         }
     }
 }
@@ -667,6 +742,7 @@ struct NutritionWidget: View {
     @State private var todayEntry: NutritionEntry?
     @State private var userData: NutritionUserData?
     @State private var isLoading = false
+    @State private var loadFailed = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: PLSpacing.sm) {
@@ -701,7 +777,7 @@ struct NutritionWidget: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("\(Int(remaining)) cal remaining")
                                 .font(.subheadline.bold())
-                            Text("\(Int(entry.totalCalories)) / \(Int(goal.calorieGoal)) cal")
+                            Text("\(Int(entry.totalCalories).formatted()) / \(Int(goal.calorieGoal).formatted()) cal")
                                 .font(.caption).foregroundColor(PLColor.textSecondary)
                         }
                         Spacer()
@@ -732,6 +808,8 @@ struct NutritionWidget: View {
                 }
                 Text("\(entry.foods.count) food\(entry.foods.count == 1 ? "" : "s") logged today")
                     .font(.caption).foregroundColor(PLColor.textSecondary)
+            } else if loadFailed {
+                CardLoadFailed(what: "today’s food log")
             } else {
                 Text("No foods logged today")
                     .foregroundColor(PLColor.textSecondary)
@@ -750,11 +828,16 @@ struct NutritionWidget: View {
         await MainActor.run { isLoading = true }
         async let entryTask = NutritionAPI.shared.fetchEntries(for: Date())
         async let userDataTask = NutritionAPI.shared.fetchUserData()
-        let entry = try? await entryTask
         let data = try? await userDataTask
+        do {
+            let entry = try await entryTask // nil: nothing logged today yet
+            await MainActor.run { todayEntry = entry; loadFailed = false }
+        } catch {
+            // keeps what was showing; with nothing showing, says it didn't load
+            await MainActor.run { loadFailed = !AppBanner.isCancellation(error) }
+        }
         await MainActor.run {
-            todayEntry = entry
-            userData = data
+            if let data { userData = data }
             isLoading = false
         }
     }

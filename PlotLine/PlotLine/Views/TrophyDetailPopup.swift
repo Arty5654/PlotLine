@@ -45,7 +45,7 @@ struct TrophyDetailPopup: View {
                 ProgressView(value: Float(trophy.progress),
                              total: Float(nextThreshold))
                     .tint(PLColor.success)
-                Text("\(trophy.progress)/\(nextThreshold) until next level")
+                Text(Self.progressText(progress: trophy.progress, next: nextThreshold, nextLevel: levelName(for: trophy.level + 1)))
                     .font(.caption)
                     .multilineTextAlignment(.center)
             } else {
@@ -90,14 +90,23 @@ struct TrophyDetailPopup: View {
             : nil
     }
 
-    func trophyColor(for level: Int) -> Color {
+    func trophyColor(for level: Int) -> Color { Self.color(for: level) }
+
+    /// a level's color, the same on the Trophies tiles, a friend's trophies and this popup
+    static func color(for level: Int) -> Color {
         switch level {
         case 1: return Color(red: 205/255, green: 127/255, blue: 50/255)
         case 2: return .gray
         case 3: return .yellow
-        case 4: return .blue
+        case 4: return .mint
         default: return .primary
         }
+    }
+
+    /// "1 of 5 · 4 more for Silver" (it read "1/5 until next level")
+    static func progressText(progress: Int, next: Int, nextLevel: String) -> String {
+        let left = max(0, next - progress)
+        return "\(progress) of \(next) · \(left) more for \(nextLevel)"
     }
 }
 

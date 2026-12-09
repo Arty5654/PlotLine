@@ -26,6 +26,8 @@ struct Event: Identifiable, Codable {
     var recurrenceRule: String?           // "FREQ=WEEKLY;BYDAY=MO,WE" (imported events)
     var recurrenceEnd: String?            // "2026-12-31": repeats until this day
     var excludedDates: [String]           // "2026-10-12": this date was changed or removed
+    /// a date of a repeating event changed on its own: the series it came from (deleted with it)
+    var detachedFrom: String? = nil
 
     // one date of a repeating event, as shown in the app (not saved)
     var seriesId: String? = nil
@@ -34,7 +36,7 @@ struct Event: Identifiable, Codable {
     enum CodingKeys: String, CodingKey {
         case id, title, description, startDate, endDate, eventType, recurrence,
              invitedFriends, friendsCanSee, addedBy, status, inviteStatuses, location,
-             recurrenceRule, recurrenceEnd, excludedDates
+             recurrenceRule, recurrenceEnd, excludedDates, detachedFrom
     }
 
     init(id: String, title: String, description: String, startDate: Date, endDate: Date,
@@ -72,6 +74,7 @@ struct Event: Identifiable, Codable {
         recurrenceRule  = try c.decodeIfPresent(String.self, forKey: .recurrenceRule)
         recurrenceEnd   = try c.decodeIfPresent(String.self, forKey: .recurrenceEnd)
         excludedDates   = try c.decodeIfPresent([String].self, forKey: .excludedDates) ?? []
+        detachedFrom    = try c.decodeIfPresent(String.self, forKey: .detachedFrom)
     }
 }
 
@@ -93,6 +96,7 @@ struct CreateEventRequest: Codable {
     var recurrenceRule: String? = nil
     var recurrenceEnd: String? = nil
     var excludedDates: [String] = []
+    var detachedFrom: String? = nil
 }
 
 struct UpdateEventRequest: Codable {
@@ -112,6 +116,7 @@ struct UpdateEventRequest: Codable {
     var recurrenceRule: String? = nil
     var recurrenceEnd: String? = nil
     var excludedDates: [String] = []
+    var detachedFrom: String? = nil
 }
 
 

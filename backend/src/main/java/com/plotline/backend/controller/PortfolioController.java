@@ -124,25 +124,26 @@ public class PortfolioController {
         }
     }
 
+    /**
+     * The edited portfolio, else the original. A quiz portfolio's dollar amounts are worked out again from its
+     * percentages and today's budget line, so one saved before a budget change (or before the amounts were
+     * fixed on the server) never shows a different monthly total from the budget. Edited ones keep the amount
+     * the person typed.
+     */
     @GetMapping("/portfolio/{username}")
     public ResponseEntity<SavedPortfolio> getPortfolio(@PathVariable String username, @RequestParam(name="account", defaultValue="BROKERAGE") AccountType account) {
         String normUser = normalize(username);
-        SavedPortfolio edited = portfolioService.loadEditedPortfolio(normUser, account);
-        log.debug("Edited: {}", edited);
-        
-        if (edited != null) {
-            return ResponseEntity.ok(edited);
-        } else {
-            // Fallback to original if edited doesn't exist
-            SavedPortfolio original = portfolioService.loadOriginalPortfolio(normUser, account);
-            if (original != null) {
-                //System.out.println("Here??");
-                return ResponseEntity.ok(original);
-            }
+        SavedPortfolio portfolio = portfolioService.loadEditedPortfolio(normUser, account);
+        if (portfolio == null) portfolio = portfolioService.loadOriginalPortfolio(normUser, account);
+        if (portfolio == null) return ResponseEntity.notFound().build();
+        try {
+            portfolio.setPortfolio(InvestingQuiz.fixAllocations(portfolio.getPortfolio(),
+                    investorFacts.monthlyAmount(normUser, account)));
+        } catch (Exception e) {
+            log.warn("Couldn't update the portfolio's amounts from the budget", e); // still show it as saved
         }
-    
-        return ResponseEntity.notFound().build();
-    }    
+        return ResponseEntity.ok(portfolio);
+    }
 
     @PostMapping("/portfolio/revert/{username}")
     public ResponseEntity<String> revertToOriginal(@PathVariable String username, @RequestParam(name = "account", defaultValue = "BROKERAGE") AccountType account) {
@@ -183,10 +184,16 @@ public class PortfolioController {
             var check = tickers != null ? tickers.check(TickerDirectory.holdings(portfolioText)) : null;
             if (check != null && !check.unknown().isEmpty()) return unknownTickers(check.unknown());
 
+            // the same holdings got B+ one day and B- the next: a rating is kept, so asking again gives the same one
+            String user = signedInUser();
+            String savedKey = user != null ? ratingKey(user, accountType, portfolioText) : null;
+            ObjectMapper mapper = new ObjectMapper();
+            JsonNode saved = savedKey != null ? loadRating(savedKey, mapper) : null;
+            if (saved != null) return ResponseEntity.ok(saved);
+
             List<String> funds = check != null ? check.funds() : List.of();
             String rating = openAIService.ratePortfolio(portfolioText, accountType, funds);
             // Parse into JsonNode so the response is always raw JSON, not a quoted string
-            ObjectMapper mapper = new ObjectMapper();
             JsonNode ratingNode = mapper.readTree(rating);
             // mutual funds aren't in the directory: the AI says which aren't real (only those it was asked about count)
             List<String> fakeFunds = new java.util.ArrayList<>();
@@ -199,11 +206,60 @@ public class PortfolioController {
             double score = ratingNode.path("overallScore").asDouble(Double.NaN);
             if (ratingNode instanceof com.fasterxml.jackson.databind.node.ObjectNode obj && !Double.isNaN(score)) {
                 obj.put("letter", com.plotline.backend.investing.PortfolioGrade.letter(score));
+                // only a real rating is kept (not an error, not a refusal)
+                if (savedKey != null && !ratingNode.has("error")) saveRating(savedKey, obj, mapper);
             }
             return ResponseEntity.ok(ratingNode);
         } catch (Exception e) {
             log.error("ratePortfolio failed", e);
             return ResponseEntity.status(500).body(Map.of("error", "Error rating portfolio"));
+        }
+    }
+
+    /** bump to rate every portfolio afresh (a new prompt or model) */
+    static final String RATING_VERSION = "v1";
+
+    /**
+     * Where a rating is kept: under the person's folder (deleted with the account), one per account and
+     * holdings. Spacing and letter case don't count, so the same holdings always find the same rating;
+     * any change to them (a ticker or a percentage) gets a new one.
+     */
+    static String ratingKey(String user, String accountType, String portfolioText) {
+        String holdings = portfolioText.strip().replaceAll("\\s+", " ").toUpperCase(java.util.Locale.ROOT);
+        String account = accountType == null ? "BROKERAGE" : accountType.strip().toUpperCase(java.util.Locale.ROOT);
+        try {
+            byte[] hash = java.security.MessageDigest.getInstance("SHA-256")
+                .digest((RATING_VERSION + "|" + account + "|" + holdings).getBytes(StandardCharsets.UTF_8));
+            return "users/" + user + "/portfolio-ratings/" + java.util.HexFormat.of().formatHex(hash) + ".json";
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static String signedInUser() {
+        try {
+            return com.plotline.backend.security.CurrentUser.require();
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    private JsonNode loadRating(String key, ObjectMapper mapper) {
+        try {
+            byte[] data = s3Service.downloadFile(key);
+            JsonNode node = data != null ? mapper.readTree(data) : null;
+            return node != null && node.has("overallScore") ? node : null;
+        } catch (Exception e) {
+            return null;   // none yet
+        }
+    }
+
+    private void saveRating(String key, JsonNode rating, ObjectMapper mapper) {
+        try {
+            byte[] bytes = mapper.writeValueAsBytes(rating);
+            s3Service.uploadFile(key, new ByteArrayInputStream(bytes), bytes.length);
+        } catch (Exception e) {
+            log.warn("Couldn't keep the portfolio rating: {}", e.getMessage());   // the rating is still shown
         }
     }
 

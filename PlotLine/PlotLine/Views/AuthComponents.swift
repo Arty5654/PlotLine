@@ -105,12 +105,12 @@ struct AuthField<Field: Hashable>: View {
     let icon: String
     let placeholder: String
     @Binding var text: String
-    var focus: FocusState<Field?>.Binding
+    var focus: Binding<Field?>
     let field: Field
     var isSecure: Bool = false
     var contentType: UITextContentType? = nil
     var keyboard: UIKeyboardType = .default
-    var submitLabel: SubmitLabel = .next
+    var submitLabel: UIReturnKeyType = .next
     var isInvalid: Bool = false
     var trailing: AnyView? = nil
     var onSubmit: () -> Void = {}
@@ -126,20 +126,9 @@ struct AuthField<Field: Hashable>: View {
                 .frame(width: 20)
                 .accessibilityHidden(true)
 
-            Group {
-                if isSecure && !isRevealed {
-                    SecureField(placeholder, text: $text)
-                } else {
-                    TextField(placeholder, text: $text)
-                }
-            }
-            .textContentType(contentType)
-            .keyboardType(keyboard)
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
-            .submitLabel(submitLabel)
-            .focused(focus, equals: field)
-            .onSubmit(onSubmit)
+            ChainedTextField(placeholder: placeholder, text: $text, focus: focus, field: field,
+                             isSecure: isSecure && !isRevealed, contentType: contentType,
+                             keyboard: keyboard, returnKey: submitLabel, onSubmit: onSubmit)
 
             if let trailing { trailing }
 
@@ -165,6 +154,182 @@ struct AuthField<Field: Hashable>: View {
         .onTapGesture { focus.wrappedValue = field }
         .animation(.easeOut(duration: 0.15), value: isFocused)
         .passwordEntryScreen(isSecure)
+    }
+}
+
+/// The UIKit text field inside AuthField. With SwiftUI's own field, Return drops the keyboard
+/// and the next field only takes it a moment later, so anything typed in between was lost
+/// ("not-an-email" became "il"). Here Return never drops the keyboard by itself: when the
+/// submit action moves focus to another field, that field takes the keyboard right away.
+struct ChainedTextField<Field: Hashable>: UIViewRepresentable {
+    let placeholder: String
+    @Binding var text: String
+    @Binding var focus: Field?
+    let field: Field
+    var isSecure = false
+    var contentType: UITextContentType? = nil
+    var keyboard: UIKeyboardType = .default
+    var capitalization: UITextAutocapitalizationType = .none
+    var autocorrect = false
+    var returnKey: UIReturnKeyType = .next
+    var keepsFocusOnReturn = false // for "add another" fields: Return submits and keeps typing
+    var onSubmit: () -> Void = {}
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    static var newPasswordRules: UITextInputPasswordRules {
+        UITextInputPasswordRules(descriptor: "minlength: 8; required: upper; required: lower; required: digit; allowed: ascii-printable;")
+    }
+
+    /// number pads have no Return key, so these get a Next/Done bar above the keyboard instead
+    static func needsAccessoryKey(_ keyboard: UIKeyboardType) -> Bool {
+        [.phonePad, .numberPad, .decimalPad, .asciiCapableNumberPad].contains(keyboard)
+    }
+
+    /// the bar's button says what Return would do
+    static func accessoryTitle(for returnKey: UIReturnKeyType) -> String {
+        switch returnKey {
+        case .next: return "Next"
+        case .go: return "Go"
+        case .join: return "Join"
+        case .send: return "Send"
+        default: return "Done"
+        }
+    }
+
+    /// fields whose AutoFill suggestion comes from the QuickType bar (your contact card)
+    static func offersContactAutoFill(_ type: UITextContentType?) -> Bool {
+        guard let type else { return false }
+        return [.emailAddress, .telephoneNumber, .name, .givenName, .familyName].contains(type)
+    }
+
+    func makeUIView(context: Context) -> ChainTextField {
+        let textField = ChainTextField()
+        textField.delegate = context.coordinator
+        textField.font = .preferredFont(forTextStyle: .body)
+        textField.adjustsFontForContentSizeCategory = true
+        textField.tintColor = UIColor(AuthStyle.accent)
+        textField.autocapitalizationType = capitalization
+        // Turning autocorrection off also hides the QuickType bar, and that bar is where iOS offers your
+        // own email and phone number, so those fields leave it on (the email keyboard doesn't correct addresses).
+        textField.autocorrectionType = autocorrect ? .yes : (Self.offersContactAutoFill(contentType) ? .default : .no)
+        textField.spellCheckingType = autocorrect ? .default : .no
+        textField.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        textField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        textField.addTarget(context.coordinator, action: #selector(Coordinator.textChanged(_:)), for: .editingChanged)
+        return textField
+    }
+
+    func updateUIView(_ textField: ChainTextField, context: Context) {
+        context.coordinator.parent = self
+        textField.chainKey = AnyHashable(field)
+        textField.placeholder = placeholder
+        if textField.text != text { textField.text = text }
+        if textField.isSecureTextEntry != isSecure { textField.isSecureTextEntry = isSecure }
+        if textField.textContentType != contentType {
+            textField.textContentType = contentType
+            // a suggested strong password follows the same rules the app checks (AuthViewModel.passwordRules)
+            textField.passwordRules = contentType == .newPassword ? Self.newPasswordRules : nil
+        }
+        if textField.keyboardType != keyboard || textField.returnKeyType != returnKey
+            || (textField.inputAccessoryView == nil) == Self.needsAccessoryKey(keyboard) {
+            textField.keyboardType = keyboard
+            textField.returnKeyType = returnKey
+            textField.inputAccessoryView = Self.needsAccessoryKey(keyboard)
+                ? context.coordinator.accessoryBar(title: Self.accessoryTitle(for: returnKey), for: textField)
+                : nil
+            if textField.isFirstResponder { textField.reloadInputViews() }
+        }
+
+        if focus == field, !textField.isFirstResponder {
+            // after this update, once the field is on screen
+            DispatchQueue.main.async { [weak textField, coordinator = context.coordinator] in
+                guard let textField, coordinator.parent.focus == coordinator.parent.field,
+                      !textField.isFirstResponder, textField.window != nil else { return }
+                textField.becomeFirstResponder()
+            }
+        } else if focus != field, textField.isFirstResponder {
+            textField.resignFirstResponder()
+        }
+    }
+
+    final class Coordinator: NSObject, UITextFieldDelegate {
+        var parent: ChainedTextField
+
+        init(_ parent: ChainedTextField) { self.parent = parent }
+
+        private weak var accessoryField: UITextField?
+
+        /// Next/Done above a keypad without Return; it does exactly what Return does
+        func accessoryBar(title: String, for textField: UITextField) -> UIToolbar {
+            accessoryField = textField
+            let bar = UIToolbar(frame: CGRect(x: 0, y: 0, width: 320, height: 44))
+            let button = UIBarButtonItem(title: title, style: .done, target: self, action: #selector(accessoryTapped))
+            button.tintColor = UIColor(AuthStyle.accent)
+            bar.items = [UIBarButtonItem(systemItem: .flexibleSpace), button]
+            bar.sizeToFit()
+            return bar
+        }
+
+        @objc private func accessoryTapped() {
+            guard let accessoryField else { return }
+            _ = textFieldShouldReturn(accessoryField)
+        }
+
+        @objc func textChanged(_ textField: UITextField) {
+            parent.text = textField.text ?? ""
+        }
+
+        func textFieldDidBeginEditing(_ textField: UITextField) {
+            if parent.focus != parent.field { parent.focus = parent.field }
+        }
+
+        func textFieldDidEndEditing(_ textField: UITextField) {
+            if parent.focus == parent.field { parent.focus = nil }
+        }
+
+        // a secure field normally wipes itself on the first key after the eye button is used
+        func textField(_ textField: UITextField, shouldChangeCharactersIn range: NSRange,
+                       replacementString string: String) -> Bool {
+            guard textField.isSecureTextEntry, let current = textField.text,
+                  let swiftRange = Range(range, in: current) else { return true }
+            textField.text = current.replacingCharacters(in: swiftRange, with: string)
+            textChanged(textField)
+            return false
+        }
+
+        func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+            parent.onSubmit()
+            if parent.keepsFocusOnReturn {
+                textField.text = parent.text // e.g. cleared by the submit, before the next key arrives
+                return false
+            }
+            guard let next = parent.focus, next != parent.field else {
+                textField.resignFirstResponder() // submitted, or nowhere to go: keyboard down as before
+                return false
+            }
+            if let nextField = ChainTextField.find(AnyHashable(next), near: textField) {
+                nextField.becomeFirstResponder() // now, so the next key lands there
+            } else {
+                textField.resignFirstResponder() // not on screen yet; it takes focus once it is
+            }
+            return false
+        }
+    }
+}
+
+/// Keeps track of the auth fields on screen so Return can hand the keyboard straight to the next one.
+final class ChainTextField: UITextField {
+    var chainKey: AnyHashable?
+    private static let onScreen = NSHashTable<ChainTextField>.weakObjects()
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil { Self.onScreen.add(self) } else { Self.onScreen.remove(self) }
+    }
+
+    static func find(_ key: AnyHashable, near other: UIView) -> ChainTextField? {
+        onScreen.allObjects.first { $0 !== other && $0.chainKey == key && $0.window === other.window }
     }
 }
 

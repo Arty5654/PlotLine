@@ -54,6 +54,18 @@ struct ShareGroceryListView: View {
                             .foregroundColor(.secondary)
                             .multilineTextAlignment(.center)
                             .padding(.horizontal)
+                        Button {
+                            onDismiss()
+                            // the same as sharing a goal: Friends opens on its Add Friends search once this sheet has closed
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                                NotificationCenter.default.post(name: .plotlineDeepLink, object: nil,
+                                                                userInfo: ["destination": "friends", "tab": "add"])
+                            }
+                        } label: {
+                            Label("Find Friends", systemImage: "person.badge.plus")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .padding(.top, 4)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
@@ -63,7 +75,7 @@ struct ShareGroceryListView: View {
                             Section("Shared with") {
                                 ForEach(members, id: \.self) { member in
                                     HStack {
-                                        Text(member).font(.body)
+                                        Text(Usernames.shown(member)).font(.body)
                                         Spacer()
                                         if removingMember == member {
                                             ProgressView().controlSize(.small)
@@ -93,7 +105,7 @@ struct ShareGroceryListView: View {
                                 ForEach(shareableFriends, id: \.self) { friend in
                                     HStack {
                                         VStack(alignment: .leading, spacing: 2) {
-                                            Text(friend)
+                                            Text(Usernames.shown(friend))
                                                 .font(.body)
                                             if sentTo.contains(friend) {
                                                 Text("Invite sent")

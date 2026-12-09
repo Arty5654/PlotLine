@@ -25,24 +25,101 @@ func presentPlaidLink(
 ) async {
     // signing in to the bank there can use Face ID AutoFill: the app lock shouldn't cover it
     var config = LinkTokenConfiguration(token: linkToken) { success in
-        Task { @MainActor in AppLock.shared.passwordScreenDisappeared() }
+        Task { @MainActor in
+            PlaidLoadingSpinner.hide()
+            AppLock.shared.passwordScreenDisappeared()
+        }
         // Grab selected account ids from Link metadata
         let accountIds = success.metadata.accounts.map { $0.id }
         onSuccess(success.publicToken, accountIds)
     }
     config.onExit = { exit in
-        Task { @MainActor in AppLock.shared.passwordScreenDisappeared() }
+        Task { @MainActor in
+            PlaidLoadingSpinner.hide()
+            AppLock.shared.passwordScreenDisappeared()
+        }
         print("Plaid exited: \(exit)")
     }
+    // Plaid's sheet sits dimmed and empty for a few seconds while it starts: keep a spinner over it
+    // until Plaid says it's open (or shows anything at all)
+    config.noLoadingState = false
+    config.onEvent = { _ in Task { @MainActor in PlaidLoadingSpinner.hide() } }
 
-    switch Plaid.create(config) {
-    case .failure(let error):
-        print("Plaid create failed: \(error)")
-    case .success(let handler):
-        coordinator.handler = handler
-        guard let host = topViewController() else { return }
-        AppLock.shared.passwordScreenAppeared()
-        handler.open(presentUsing: .viewController(host))
+    // Plaid takes a few seconds to load. Opening it right away showed a dimmed, empty screen for that
+    // long, so wait for it to load (the caller shows a spinner meanwhile) and open it then. If it never
+    // says it loaded, open it after 10 s anyway, which shows Plaid's own loading or error screen.
+    var opened = false
+    await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+        let openOnce: @MainActor () -> Void = {
+            guard !opened else { return }
+            opened = true
+            defer { done.resume() }
+            guard let handler = coordinator.handler, let host = topViewController() else { return }
+            AppLock.shared.passwordScreenAppeared()
+            PlaidLoadingSpinner.show()
+            handler.open(presentUsing: .viewController(host))
+        }
+        switch Plaid.create(config, onLoad: { Task { @MainActor in openOnce() } }) {
+        case .failure(let error):
+            print("Plaid create failed: \(error)")
+            opened = true
+            done.resume()
+        case .success(let handler):
+            coordinator.handler = handler
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(10))
+                openOnce()
+            }
+        }
+    }
+}
+
+/// A spinner above everything, Plaid's sheet included (its own window, so a SwiftUI view can't be
+/// under the sheet). Touches pass through it. It hides itself after 15 s in case Plaid never reports.
+@MainActor
+enum PlaidLoadingSpinner {
+    private static var window: UIWindow?
+
+    static func show() {
+        guard window == nil, let scene = UIApplication.shared.connectedScenes
+            .compactMap({ $0 as? UIWindowScene })
+            .first(where: { $0.activationState == .foregroundActive }) else { return }
+        let overlay = UIWindow(windowScene: scene)
+        overlay.windowLevel = .alert + 1
+        overlay.isUserInteractionEnabled = false
+        overlay.backgroundColor = .clear
+        let host = UIViewController()
+        host.view.backgroundColor = .clear
+        let box = UIVisualEffectView(effect: UIBlurEffect(style: .systemMaterial))
+        box.layer.cornerRadius = 14
+        box.clipsToBounds = true
+        box.translatesAutoresizingMaskIntoConstraints = false
+        let spinner = UIActivityIndicatorView(style: .large)
+        spinner.translatesAutoresizingMaskIntoConstraints = false
+        spinner.startAnimating()
+        spinner.accessibilityLabel = "Opening Plaid"
+        box.contentView.addSubview(spinner)
+        host.view.addSubview(box)
+        NSLayoutConstraint.activate([
+            box.centerXAnchor.constraint(equalTo: host.view.centerXAnchor),
+            box.centerYAnchor.constraint(equalTo: host.view.centerYAnchor),
+            box.widthAnchor.constraint(equalToConstant: 84),
+            box.heightAnchor.constraint(equalToConstant: 84),
+            spinner.centerXAnchor.constraint(equalTo: box.contentView.centerXAnchor),
+            spinner.centerYAnchor.constraint(equalTo: box.contentView.centerYAnchor),
+        ])
+        overlay.rootViewController = host
+        overlay.isHidden = false
+        window = overlay
+        Task {
+            try? await Task.sleep(for: .seconds(15))
+            if window === overlay { hide() } // not a later spinner's
+        }
+    }
+
+    static func hide() {
+        window?.isHidden = true
+        window = nil
     }
 }
 
@@ -79,6 +156,7 @@ extension Notification.Name {
 /// Used by Budget and by the budget quiz.
 @MainActor
 final class BankLinker: ObservableObject {
+    /// true from the tap until Plaid is on screen (a few seconds): show a spinner meanwhile
     @Published private(set) var isLinking = false
     private let coordinator = PlaidLinkCoordinator()
 

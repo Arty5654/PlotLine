@@ -35,6 +35,8 @@ struct BudgetReviewView: View {
     @State private var rebuildError: String?
     /// the line whose transactions are open
     @State private var transactionsFor: String?
+    /// Back asks first: leaving throws away the draft (and the AI request that built it)
+    @State private var confirmingDiscard = false
 
     init(model: BudgetQuizModel, draft: BudgetQuizModel.Draft, newCategories: [String] = [], adjustable: Set<String> = [],
          onSaved: @escaping () -> Void) {
@@ -85,7 +87,13 @@ struct BudgetReviewView: View {
             .navigationBarTitleDisplayMode(.inline)
             .scrollDismissesKeyboard(.interactively)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Back") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Back") { confirmingDiscard = true } }
+            }
+            .confirmationDialog("Discard this budget?", isPresented: $confirmingDiscard, titleVisibility: .visible) {
+                Button("Discard Budget", role: .destructive) { dismiss() }
+                Button("Keep Editing", role: .cancel) { }
+            } message: {
+                Text("It hasn't been saved. Your current budget stays as it is.")
             }
             .safeAreaInset(edge: .bottom) {
                 Button {
@@ -103,6 +111,8 @@ struct BudgetReviewView: View {
                 .background(.bar)
             }
         }
+        // swiping the sheet down would throw the draft away without asking; Back asks
+        .interactiveDismissDisabled()
         .sheet(isPresented: Binding(get: { transactionsFor != nil }, set: { if !$0 { transactionsFor = nil } })) {
             BankTransactionsView(model: model, category: transactionsFor ?? "")
         }
@@ -266,7 +276,8 @@ struct BudgetReviewView: View {
                         .foregroundColor(summary.unassigned < -0.5 ? PLColor.danger : PLColor.textPrimary)
                 }
             }
-            if summary.unassigned >= 0.5 {
+            // lines are whole dollars: the cents of take-home aren't "left unassigned"
+            if summary.unassigned >= 1 {
                 Text("\(summary.unassigned.dollars()) a month left unassigned").font(.caption).foregroundColor(PLColor.textSecondary)
             }
             shareBar

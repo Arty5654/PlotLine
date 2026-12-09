@@ -113,6 +113,8 @@ struct AffordResult: Decodable, Equatable {
         let pace = perMonth + cutsPerMonth
         guard pace > 0 else { return nil }
         let months = max(1, Int((price / pace).rounded(.up)))
+        // years away: "December 2526" means nothing
+        guard months <= 60 else { return nil }
         guard let date = Calendar.current.date(byAdding: .month, value: months, to: now) else { return nil }
         return Self.monthKey.string(from: date)
     }
@@ -123,6 +125,14 @@ struct AffordResult: Decodable, Equatable {
         f.dateFormat = "yyyy-MM"
         return f
     }()
+
+    /// "Or wait" is only advice when the wait is a real plan: at a few dollars a month the date lands
+    /// decades out ("at $1 a month, ... April 2085"), so past five years it isn't shown
+    static func waitIsWorthShowing(_ key: String, now: Date = Date(), calendar: Calendar = .current) -> Bool {
+        guard let ready = monthKey.date(from: key),
+              let months = calendar.dateComponents([.month], from: now, to: ready).month else { return false }
+        return months <= 60
+    }
 
     /// "2027-02" → "February 2027"
     static func monthName(_ key: String) -> String {

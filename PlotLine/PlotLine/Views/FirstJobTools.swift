@@ -129,6 +129,11 @@ struct PaycheckCalculatorView: View {
                                        || $0.name.caseInsensitiveCompare(quizState) == .orderedSame }?.code ?? ""
             }
             if let k = quiz?.k401Percent, k401Percent == 0 { k401Percent = k }
+            // the quiz's paychecks and insurance, so take-home matches the budget's
+            if let quiz, salary == quiz.yearlyIncome {
+                if let f = PayFrequency(rawValue: quiz.payPeriods) { frequency = f }
+                if healthPerPaycheck == nil, quiz.insurancePerPaycheck > 0 { healthPerPaycheck = quiz.insurancePerPaycheck }
+            }
             recalculate()
         }
         .onChange(of: salary) { _, _ in recalculate() }
@@ -194,7 +199,7 @@ struct MatchExplainerView: View {
     var body: some View {
         Form {
             Section {
-                Text("Many employers add money to your 401(k) when you do. That's the match: if your plan matches 100% up to 4% and you put in 4% of your pay, they add another 4%. It's part of your pay, and you only get it if you contribute.")
+                Text("Many employers add money to your 401(k) when you do. That's the match: if your plan matches 100% up to 3% and you put in 3% of your pay, they add another 3%. It's part of your pay, and you only get it if you contribute.")
                     .font(.subheadline)
             }
 
@@ -209,7 +214,7 @@ struct MatchExplainerView: View {
                     }
                 }
                 .disabled(custom)
-                Toggle("Different match", isOn: $custom)
+                Toggle("My match isn't listed", isOn: $custom)
                 if custom {
                     Stepper("They add \(Int(customRate))% of what you put in", value: $customRate, in: 5...200, step: 5)
                     Stepper("…on up to \(customUpTo.formatted(.number.precision(.fractionLength(0...1))))% of your pay",
@@ -270,6 +275,8 @@ struct MatchExplainerView: View {
 
 struct RentCheckView: View {
     let quiz: QuizAnswers?
+    /// the budget's rent, filled in to start with
+    var budgetRent: Double? = nil
 
     @State private var salary: Double?
     @State private var rent: Double?
@@ -315,6 +322,7 @@ struct RentCheckView: View {
         .scrollDismissesKeyboard(.interactively)
         .onAppear {
             if salary == nil { salary = quiz?.yearlyIncome }
+            if rent == nil { rent = budgetRent.map { $0.rounded() } }
             refreshTakeHome()
         }
         .onChange(of: salary) { _, _ in refreshTakeHome() }
@@ -323,7 +331,7 @@ struct RentCheckView: View {
     private func verdictView(_ verdict: RentCheck.Verdict, share: Double) -> some View {
         let (title, color, icon): (String, Color, String) = switch verdict {
         case .comfortable: ("Comfortable", PLColor.success, "checkmark.seal.fill")
-        case .standard: ("Doable: right at the 30% rule", PLColor.success, "checkmark.circle.fill")
+        case .standard: (RentCheck.standardTitle(share: share), PLColor.success, "checkmark.circle.fill")
         case .tight: ("Tight: more than 30% of your pay", .orange, "exclamationmark.circle.fill")
         case .tooMuch: ("Too much for this income", PLColor.danger, "xmark.octagon.fill")
         }
@@ -333,6 +341,8 @@ struct RentCheckView: View {
                 .font(.subheadline).foregroundColor(PLColor.textSecondary)
         }
         .padding(.vertical, 4)
+        // the Label's icon would otherwise pull this row's separator in past the icon; line it up with the rows below
+        .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
     }
 
     private func row(_ name: String, _ amount: Double) -> some View {
@@ -343,16 +353,21 @@ struct RentCheckView: View {
         }
     }
 
-    /// take-home with the quiz's state and 401(k), so "left after rent" is real money
+    /// take-home with the quiz's state, 401(k) and insurance, so "left after rent" is real money. For the
+    /// quiz's own salary it's the budget's take-home itself (that one also has any city tax).
     private func refreshTakeHome() {
         task?.cancel()
         guard let salary, salary > 0 else { takeHomeMonthly = nil; return }
-        let state = quiz?.state, k401 = quiz?.k401Percent ?? 0
+        if let quiz, salary == quiz.yearlyIncome, let net = quiz.monthlyNet, net > 0 {
+            takeHomeMonthly = net
+            return
+        }
+        let state = quiz?.state, k401 = quiz?.k401Percent ?? 0, insurance = quiz?.insuranceYearly ?? 0
         task = Task {
             try? await Task.sleep(nanoseconds: 400_000_000)
             guard !Task.isCancelled,
                   let r = try? await PlanAPI.takeHome(salary: salary, state: state, k401Percent: k401,
-                                                      preTaxHealthYearly: 0, payPeriods: 12) else { return }
+                                                      preTaxHealthYearly: insurance, payPeriods: 12) else { return }
             takeHomeMonthly = r.perPaycheck.takeHome
         }
     }

@@ -180,8 +180,9 @@ struct CommentRow: View {
                     }
                 }
 
-                (comment.replyTo.map { Text("@\($0) ").foregroundColor(PLColor.tint).fontWeight(.medium) } ?? Text(""))
-                    + Text(comment.text)
+                // the outer parentheses make the font cover the @name too, not just the text
+                ((comment.replyTo.map { Text(same($0, me) ? "@You " : "@\($0) ").foregroundColor(PLColor.tint).fontWeight(.medium) } ?? Text(""))
+                    + Text(comment.text))
                     .font(compact ? .footnote : .subheadline)
                     .foregroundColor(PLColor.textPrimary)
 
@@ -219,8 +220,12 @@ struct CommentComposer: View {
     @Binding var replyingTo: PostComment?
     var placeholder = "Add a comment…"
     var sending = false
+    /// who's typing: replying to your own comment says "yourself", like "You" on the comments
+    var me = ""
     let onSend: () -> Void
     @FocusState private var focused: Bool
+
+    private func name(_ user: String) -> String { user.lowercased() == me.lowercased() ? "yourself" : user }
 
     private var empty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
@@ -229,7 +234,7 @@ struct CommentComposer: View {
             if let target = replyingTo {
                 HStack(spacing: 6) {
                     Text("Replying to ").foregroundColor(PLColor.textSecondary)
-                        + Text("@\(target.creator)").foregroundColor(PLColor.tint)
+                        + Text(name(target.creator) == "yourself" ? "yourself" : "@\(target.creator)").foregroundColor(PLColor.tint)
                     Spacer()
                     Button { replyingTo = nil } label: {
                         Image(systemName: "xmark.circle.fill").foregroundColor(PLColor.textSecondary)
@@ -241,7 +246,7 @@ struct CommentComposer: View {
                 .padding(.horizontal, 6)
             }
             HStack(spacing: 8) {
-                TextField(replyingTo == nil ? placeholder : "Reply to \(replyingTo!.creator)…", text: $text, axis: .vertical)
+                TextField(replyingTo == nil ? placeholder : "Reply to \(name(replyingTo!.creator))…", text: $text, axis: .vertical)
                     .lineLimit(1...4)
                     .focused($focused)
                     .padding(.horizontal, 12)

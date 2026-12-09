@@ -2,6 +2,7 @@ import SwiftUI
 
 struct PendingRequestsSection: View {
     let pendingRequests: [String]
+    var loaded = true
     let currentUsername: String
     let onSelect: (String) -> Void
     let onAccept: (String) async -> Void
@@ -11,7 +12,12 @@ struct PendingRequestsSection: View {
         VStack(spacing: PLSpacing.sm) {
             PLSectionHeader(title: "Friend Requests")
 
-            if pendingRequests.isEmpty {
+            if pendingRequests.isEmpty && !loaded {
+                // not "No pending requests." until the server has answered
+                ProgressView()
+                    .frame(maxWidth: .infinity)
+                    .plCard()
+            } else if pendingRequests.isEmpty {
                 Text("No pending requests.")
                     .font(.subheadline)
                     .foregroundColor(PLColor.textSecondary)
@@ -26,7 +32,7 @@ struct PendingRequestsSection: View {
                                 HStack(spacing: 12) {
                                     FriendProfilePicture(username: senderUsername)
                                         .frame(width: 36, height: 36)
-                                    Text(senderUsername)
+                                    Text(Usernames.shown(senderUsername))
                                         .foregroundColor(PLColor.textPrimary)
                                         .lineLimit(1)
                                 }

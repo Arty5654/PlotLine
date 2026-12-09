@@ -12,6 +12,21 @@ struct ChatMessageRow: View {
     var onDelete: () -> Void = { }
 
     private var isMine: Bool { msg.creator.lowercased() == currentUsername.lowercased() }
+
+    /// The server's goal posts read 'Has completed "Gym 3x" from their weekly goals!' under the name
+    /// (and under "You"): shown as 'Completed "Gym 3x", a weekly goal!'. The stored text stays the same,
+    /// since unchecking the goal takes the post back by its text.
+    static func displayContent(_ content: String) -> String {
+        let weekly = #"^Has completed (".*") from their weekly goals!$"#
+        if let r = content.range(of: weekly, options: .regularExpression) {
+            let title = content[r].dropFirst("Has completed ".count).dropLast(" from their weekly goals!".count)
+            return "Completed \(title), a weekly goal!"
+        }
+        if content.hasPrefix("Has completed ") {
+            return "Completed " + content.dropFirst("Has completed ".count)
+        }
+        return content
+    }
     private var replyCount: Int { msg.thread.count }
 
     var body: some View {
@@ -30,7 +45,7 @@ struct ChatMessageRow: View {
                         .foregroundColor(PLColor.textSecondary)
                 }
 
-                Text(msg.content)
+                Text(Self.displayContent(msg.content))
                     .font(.body)
                     .fixedSize(horizontal: false, vertical: true)
 

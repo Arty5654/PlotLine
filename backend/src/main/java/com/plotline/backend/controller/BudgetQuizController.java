@@ -63,6 +63,19 @@ public class BudgetQuizController {
     // Debt
     private static final double MIN_DEBT_FLOOR = 25.0;
 
+    /** the prompt note for a budget to start from; empty without one */
+    static String startingBudgetNote(Map<String, Double> starting) {
+        String lines = starting.entrySet().stream()
+                .filter(e -> e.getValue() != null && !is401kKey(e.getKey()))
+                .map(e -> String.format("%s: $%.0f", e.getKey(), e.getValue()))
+                .collect(Collectors.joining(", "));
+        if (lines.isEmpty()) return "";
+        return "\n- This is their budget now, for the income and place they have today: " + lines + "."
+                + " They are checking what would change with the income and place above. Start from this budget:"
+                + " keep every line exactly as it is unless the new income or place is a reason to change it"
+                + " (rent and prices where they'd live, gas, insurance, what's left to save), and say in that line's why what changed.";
+    }
+
     @PostMapping
     public ResponseEntity<?> generateBudget(@RequestBody Map<String, Object> quizData) {
         try {
@@ -109,6 +122,10 @@ public class BudgetQuizController {
             String addedNote = added.isEmpty() ? "" : "\n- They just added these categories: " + String.join(", ", added)
                     + ". Estimate each from what they really spend (their transactions, if listed) or a typical amount for someone like them."
                     + " Don't size them to fill leftover money. The total still has to fit their take-home: lower flexible categories to make room.";
+
+            // Compare Budgets: their budget now, changed only where the new income or place calls for it
+            // (rebuilt from scratch, every line they'd edited came back as a "change")
+            addedNote += startingBudgetNote(toDoubleMap(quizData.get("startingBudget")));
 
             // Parse debt
             boolean hasDebt = Boolean.parseBoolean(String.valueOf(quizData.getOrDefault("hasDebt", false)));
@@ -349,10 +366,7 @@ public class BudgetQuizController {
             if (extraTyped && monthly.containsKey(extraLine))
                 why.put(extraLine, "The extra each month from your debt payoff planner, on top of the minimums.");
 
-            Map<String, Double> weekly = new HashMap<>();
-            for (Map.Entry<String, Double> entry : monthly.entrySet()) {
-                weekly.put(entry.getKey(), entry.getValue() / 4.0);
-            }
+            Map<String, Double> weekly = com.plotline.backend.plan.BudgetFiles.weeklyCopy(monthly);
 
             // Add net monthly to quiz data for live tracker
             quizData.put("afterTaxYearly", round2(afterTaxYearly));
@@ -425,7 +439,7 @@ public class BudgetQuizController {
 
         // Load current budget (edited preferred)
         Map<String, Double> current = loadBudget(normUser, weeklyRequested ? "weekly" : "monthly");
-        Map<String, Double> currentMonthly = weeklyRequested ? multiplyMap(current, 4.0) : current;
+        Map<String, Double> currentMonthly = weeklyRequested ? multiplyMap(current, com.plotline.backend.plan.BudgetFiles.perMonth(1)) : current;
 
         // Merge categories
         Set<String> mergedCats = new LinkedHashSet<>();
@@ -436,11 +450,11 @@ public class BudgetQuizController {
         // Known costs baseline from current budget, override with incoming numeric (convert weekly->monthly if needed)
         Map<String, Double> known = new LinkedHashMap<>(currentMonthly);
         incomingKnown.forEach((k,v) -> {
-            if (v != null) known.put(k, weeklyRequested ? v * 4.0 : v);
+            if (v != null) known.put(k, weeklyRequested ? com.plotline.backend.plan.BudgetFiles.perMonth(v) : v);
         });
 
         // Strip 401k keys from known
-        known.keySet().removeIf(this::is401kKey);
+        known.keySet().removeIf(BudgetQuizController::is401kKey);
 
         // Fallback monthlyNet
         if (monthlyNet <= 0) {
@@ -476,11 +490,11 @@ public class BudgetQuizController {
         Map<String, Double> monthly = objectMapper.readValue(jsonOnly, new TypeReference<>() {});
 
         // Cleanup and enforce
-        monthly.keySet().removeIf(this::is401kKey);
+        monthly.keySet().removeIf(BudgetQuizController::is401kKey);
         enforceAllCategories(monthly, new ArrayList<>(mergedCats), monthlyNet);
 
         // Save monthly & weekly
-        Map<String, Double> weekly = divideMap(monthly, 4.0);
+        Map<String, Double> weekly = com.plotline.backend.plan.BudgetFiles.weeklyCopy(monthly);
         saveToS3(normUser, "monthly-budget.json", monthly);
         saveToS3(normUser, "weekly-budget.json", weekly);
 
@@ -679,7 +693,7 @@ public class BudgetQuizController {
         return out;
     }
 
-    private boolean is401kKey(String key) {
+    private static boolean is401kKey(String key) {
         if (key == null) return false;
         String lowered = key.toLowerCase(Locale.ROOT);
         return lowered.contains("401k") || lowered.contains("401(k)");
@@ -756,7 +770,7 @@ public class BudgetQuizController {
           String username = normalize(String.valueOf(body.getOrDefault("username", "")));
           if (username.isBlank()) return ResponseEntity.badRequest().body("username is required");
           Map<String, Double> monthly = new LinkedHashMap<>(toDoubleMap(body.get("budget")));
-          monthly.keySet().removeIf(this::is401kKey);
+          monthly.keySet().removeIf(BudgetQuizController::is401kKey);
           if (monthly.isEmpty()) return ResponseEntity.badRequest().body("budget is required");
           Map<String, Object> answers = body.get("answers") instanceof Map<?, ?> a
                   ? new LinkedHashMap<>((Map<String, Object>) a) : new LinkedHashMap<>();
@@ -764,8 +778,7 @@ public class BudgetQuizController {
           answers.remove("withDetails");
           answers.remove("reviewOverrides");
 
-          Map<String, Double> weekly = new LinkedHashMap<>();
-          monthly.forEach((k, v) -> weekly.put(k, v / 4.0));
+          Map<String, Double> weekly = com.plotline.backend.plan.BudgetFiles.weeklyCopy(monthly);
           saveToS3(username, "monthly-budget.json", monthly);
           saveToS3(username, "weekly-budget.json", weekly);
           // the same format POST /api/budget saves (the weekly recap, goals, tuning and bank sorting read it)

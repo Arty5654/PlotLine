@@ -23,12 +23,14 @@ struct WeeklyGoalEditor: View {
     @State private var isSaving = false
     @FocusState private var nameFocused: Bool
 
-    /// `template` pre-fills a new goal (e.g. a long-term step made into a weekly goal)
-    init(existing: TaskItem?, template: TaskItem? = nil, onSave: @escaping (TaskItem) async -> Bool) {
+    /// `template` pre-fills a new goal (e.g. a long-term step made into a weekly goal); a new goal starts
+    /// at `priority` (the list's filter, so it shows up where it was added)
+    init(existing: TaskItem?, template: TaskItem? = nil, priority: Priority = .medium,
+         onSave: @escaping (TaskItem) async -> Bool) {
         self.existing = existing
         self.onSave = onSave
         let start = existing ?? template ?? TaskItem(id: Int.random(in: 1...Int(Int32.max)), name: "",
-                                                     isCompleted: false, priority: .medium)
+                                                     isCompleted: false, priority: priority)
         self.start = start
         _name = State(initialValue: start.name)
         _priority = State(initialValue: start.priority)
@@ -42,9 +44,17 @@ struct WeeklyGoalEditor: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("What's the goal?", text: $name)
+                    // wraps as you type, like the long-term goal's title
+                    TextField("What's the goal?", text: $name, axis: .vertical)
+                        .lineLimit(1...4)
                         .focused($nameFocused)
                         .submitLabel(.done)
+                        // Return ends the name (a wrapping field would otherwise add a new line)
+                        .onChange(of: name) { _, new in
+                            guard new.contains("\n") else { return }
+                            name = new.replacingOccurrences(of: "\n", with: "")
+                            nameFocused = false
+                        }
                     Picker("Priority", selection: $priority) {
                         ForEach(Priority.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }

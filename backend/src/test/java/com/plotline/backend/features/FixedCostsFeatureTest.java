@@ -127,6 +127,80 @@ class FixedCostsFeatureTest extends FeatureTestBase {
         assertThat(history.get(0).get("tracked").asBoolean()).isFalse();      // 5 months ago: nothing tracked
     }
 
+    @Test
+    @DisplayName("Fixed costs count from the month tracking started (even before the budget, as a bank sync can be), not before")
+    void fixedCostsFromTrackingStart() throws Exception {
+        User me = newUser();
+        ok(postJson(me, "/api/costs/fixed/" + me.name(), Map.of("category", "Rent", "amount", 1450)));
+        YearMonth now = YearMonth.now();
+        java.util.function.Function<YearMonth, JsonNode> totals = m -> {
+            try { return ok(getAs(me, "/api/costs/monthly/{u}", me.name()).param("month", m.toString())).get("totals"); }
+            catch (Exception e) { throw new RuntimeException(e); }
+        };
+        // nothing recorded yet: past months are empty, this month shows the bills
+        assertThat(totals.apply(now.minusMonths(2)).has("Rent")).isFalse();
+        assertThat(totals.apply(now).get("Rent").asDouble()).isEqualTo(1450.0);
+
+        // spending recorded 3 months ago (a synced bank's history): tracking starts there
+        ok(postJson(me, "/api/costs/add-dated", Map.of("username", me.name(), "type", "monthly", "date", now.minusMonths(3) + "-10",
+                "costs", Map.of("Groceries", 80))));
+        assertThat(totals.apply(now.minusMonths(4)).has("Rent")).isFalse();          // before tracking: still empty
+        assertThat(totals.apply(now.minusMonths(3)).get("Rent").asDouble()).isEqualTo(1450.0);
+        assertThat(totals.apply(now.minusMonths(2)).get("Rent").asDouble()).isEqualTo(1450.0); // nothing typed, but tracking had started
+
+        // Feedback's 6-month chart: the same months count
+        JsonNode history = ok(getAs(me, "/api/costs/feedback/{u}", me.name()).param("month", now.toString())).get("history");
+        assertThat(history.get(1).get("tracked").asBoolean()).isFalse();             // 4 months ago
+        assertThat(history.get(1).get("total").asDouble()).isEqualTo(0.0);
+        assertThat(history.get(2).get("total").asDouble()).isEqualTo(1530.0);        // 3 months ago: 1,450 + 80
+        assertThat(history.get(3).get("tracked").asBoolean()).isTrue();
+        assertThat(history.get(3).get("total").asDouble()).isEqualTo(1450.0);
+    }
+
+    @Test
+    @DisplayName("Feedback for a month still going: Biggest changes compares with the same days of the earlier months")
+    void feedbackSoFar() throws Exception {
+        User me = newUser();
+        YearMonth now = YearMonth.now();
+        ok(postJson(me, "/api/costs/add-dated", Map.of("username", me.name(), "type", "monthly", "date", now.minusMonths(1) + "-05",
+                "costs", Map.of("Eating Out", 40, "Groceries", 200))));
+        ok(postJson(me, "/api/costs/add-dated", Map.of("username", me.name(), "type", "monthly", "date", now.minusMonths(1) + "-20",
+                "costs", Map.of("Eating Out", 160, "Groceries", 300))));
+        ok(postJson(me, "/api/costs/add-dated", Map.of("username", me.name(), "type", "monthly", "date", now + "-03",
+                "costs", Map.of("Eating Out", 60, "Groceries", 90))));
+        JsonNode fb = ok(getAs(me, "/api/costs/feedback/{u}", me.name()).param("month", now.toString())
+                .param("compare", "last").param("day", "7"));
+        assertThat(fb.get("totalPrevious").asDouble()).isEqualTo(700.0);       // the whole of last month, as before
+        assertThat(fb.get("soFarDay").asInt()).isEqualTo(7);
+        Map<String, Double> before = new java.util.HashMap<>();
+        fb.get("soFarDeltas").forEach(d -> before.put(d.get("category").asText(), d.get("previous").asDouble()));
+        assertThat(before).containsEntry("Eating Out", 40.0).containsEntry("Groceries", 200.0); // days 1-7 only
+
+        // a past month is whole: no "so far"
+        JsonNode past = ok(getAs(me, "/api/costs/feedback/{u}", me.name()).param("month", now.minusMonths(1).toString()));
+        assertThat(past.get("soFarDay").isNull()).isTrue();
+    }
+
+    @Test
+    @DisplayName("Feedback leaves savings and investing out of spending, like the Costs tab, and shows them on their own")
+    void feedbackLeavesOutSavings() throws Exception {
+        User me = newUser();
+        YearMonth now = YearMonth.now();
+        ok(postJson(me, "/api/costs/add-dated", Map.of("username", me.name(), "type", "monthly", "date", now.minusMonths(1) + "-05",
+                "costs", Map.of("Groceries", 400, "Emergency Fund", 500))));
+        ok(postJson(me, "/api/costs/add-dated", Map.of("username", me.name(), "type", "monthly", "date", now + "-05",
+                "costs", Map.of("Groceries", 300, "Eating Out", 100, "Emergency Fund", 672, "Savings - Japan trip", 241,
+                        "Roth IRA", 200, "Brokerage", 100))));
+        JsonNode fb = ok(getAs(me, "/api/costs/feedback/{u}", me.name()).param("month", now.toString()).param("compare", "last"));
+        assertThat(fb.get("totalCurrent").asDouble()).isEqualTo(400.0);     // not 1,613
+        assertThat(fb.get("totalPrevious").asDouble()).isEqualTo(400.0);
+        assertThat(fb.get("savedCurrent").asDouble()).isEqualTo(1213.0);
+        java.util.Set<String> categories = new java.util.HashSet<>();
+        fb.get("deltas").forEach(d -> categories.add(d.get("category").asText()));
+        assertThat(categories).containsExactlyInAnyOrder("Groceries", "Eating Out");
+        assertThat(fb.get("history").get(5).get("total").asDouble()).isEqualTo(400.0);
+    }
+
     private int trophy(User me, String id) throws Exception {
         for (JsonNode t : ok(getAs(me, "/profile/get-trophies").param("username", me.name()))) {
             if (t.get("id").asText().equals(id)) return t.get("progress").asInt();

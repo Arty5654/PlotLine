@@ -63,6 +63,7 @@ public class CalendarController {
             newEvent.setRecurrenceRule(request.getRecurrenceRule());
             newEvent.setRecurrenceEnd(request.getRecurrenceEnd());
             newEvent.setExcludedDates(request.getExcludedDates());
+            newEvent.setDetachedFrom(request.getDetachedFrom());
             newEvent.setFriendsCanSee(request.isFriendsCanSee());
             newEvent.setAddedBy(request.getAddedBy());
             newEvent.setStatus(request.getStatus());
@@ -104,6 +105,7 @@ public class CalendarController {
             updatedEvent.setRecurrenceRule(request.getRecurrenceRule());
             updatedEvent.setRecurrenceEnd(request.getRecurrenceEnd());
             updatedEvent.setExcludedDates(request.getExcludedDates());
+            updatedEvent.setDetachedFrom(request.getDetachedFrom());
             updatedEvent.setFriendsCanSee(request.isFriendsCanSee());
             updatedEvent.setAddedBy(request.getAddedBy());
             updatedEvent.setStatus(request.getStatus());

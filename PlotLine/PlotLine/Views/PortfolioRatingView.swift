@@ -180,7 +180,9 @@ struct PortfolioRatingView: View {
                     .foregroundColor(.secondary)
                     .multilineTextAlignment(.center)
             }
-            .padding()
+            // the same margins as Portfolio, so the Brokerage/Roth IRA picker doesn't jump when switching tabs
+            .padding(.horizontal, PLSpacing.lg)
+            .padding(.vertical, PLSpacing.md)
         }
         .navigationTitle("AI Portfolio Rating")
         .onAppear { loadSavedPortfolio() }

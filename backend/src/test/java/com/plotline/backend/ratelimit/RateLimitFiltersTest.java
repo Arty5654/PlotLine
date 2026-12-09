@@ -25,7 +25,8 @@ class RateLimitFiltersTest {
     static class EchoController {
         @PostMapping({"/auth/signin", "/auth/signup", "/auth/google-signin", "/auth/apple-signin",
                 "/sms/send-verification", "/sms/verify-code", "/auth/change-password-code", "/auth/change-password",
-                "/api/llm/portfolio", "/api/costs/upload-receipt", "/api/budget"})
+                "/api/llm/portfolio", "/api/costs/upload-receipt", "/api/budget",
+                "/api/groceryLists/estimate-grocery-cost", "/api/groceryLists/estimate-grocery-cost-live"})
         String echo(@RequestBody(required = false) String body) {
             return body == null ? "ok" : body;
         }
@@ -160,6 +161,36 @@ class RateLimitFiltersTest {
                 .requestAttr(CurrentUser.ATTRIBUTE, "alex")).andReturn().getResponse().getStatus()).isEqualTo(200);
         assertThat(mockMvc.perform(get("/api/llm/portfolio").requestAttr(CurrentUser.ATTRIBUTE, "alex")).andReturn()
                 .getResponse().getStatus()).isEqualTo(200);
+    }
+
+    @Test
+    @DisplayName("Grocery price estimates: 50 per user per day, counted apart from the 20 for other AI features")
+    void groceryEstimateCap() throws Exception {
+        int ok = 0;
+        for (int i = 0; i < 55; i++) {
+            String path = i % 2 == 0 ? "/api/groceryLists/estimate-grocery-cost-live" : "/api/groceryLists/estimate-grocery-cost";
+            if (mockMvc.perform(post(path).requestAttr(CurrentUser.ATTRIBUTE, "alex")).andReturn().getResponse().getStatus() == 200) ok++;
+        }
+        assertThat(ok).isEqualTo(50);
+
+        MvcResult blocked = mockMvc.perform(post("/api/groceryLists/estimate-grocery-cost-live")
+                .requestAttr(CurrentUser.ATTRIBUTE, "alex")).andReturn();
+        assertThat(blocked.getResponse().getStatus()).isEqualTo(429);
+        assertThat(blocked.getResponse().getContentAsString()).contains("today's limit for grocery price estimates");
+
+        // estimates didn't use up the other AI features, and those don't use up estimates for anyone else
+        int ai = 0;
+        for (int i = 0; i < 21; i++) {
+            if (mockMvc.perform(post("/api/llm/portfolio").requestAttr(CurrentUser.ATTRIBUTE, "alex")).andReturn().getResponse().getStatus() == 200) ai++;
+        }
+        assertThat(ai).isEqualTo(20);
+        assertThat(mockMvc.perform(post("/api/groceryLists/estimate-grocery-cost-live").requestAttr(CurrentUser.ATTRIBUTE, "sam"))
+                .andReturn().getResponse().getStatus()).isEqualTo(200);
+
+        // the next UTC day brings a fresh 50
+        clock.advance(Duration.ofDays(1));
+        assertThat(mockMvc.perform(post("/api/groceryLists/estimate-grocery-cost-live").requestAttr(CurrentUser.ATTRIBUTE, "alex"))
+                .andReturn().getResponse().getStatus()).isEqualTo(200);
     }
 
     @Test

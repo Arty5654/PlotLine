@@ -11,7 +11,7 @@ struct SignUpView: View {
     @State private var confPassword: String = ""
     @State private var agreedToTerms = false
 
-    @FocusState private var focusedField: Field?
+    @State private var focusedField: Field? // drives AuthField's UIKit fields
     enum Field { case username, email, phone, password, confPassword }
 
     // MARK: Validation (only shown once the user has typed something)
@@ -67,7 +67,8 @@ struct SignUpView: View {
 
             AuthField(icon: "phone", placeholder: "Phone (we'll text you a code)", text: phoneBinding,
                       focus: $focusedField, field: .phone,
-                      contentType: .telephoneNumber, keyboard: .numberPad, isInvalid: phoneError != nil)
+                      contentType: .telephoneNumber, keyboard: .numberPad, isInvalid: phoneError != nil,
+                      onSubmit: { focusedField = .password })
             if let phoneError { FieldHint(text: phoneError) }
 
             AuthField(icon: "lock", placeholder: "Password", text: $password,

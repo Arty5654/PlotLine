@@ -16,7 +16,7 @@ struct FriendProfileView: View {
 
     init(username: String) {
         self.username = username.lowercased()
-        self.shownName = username
+        self.shownName = Usernames.shown(username)
     }
 
     @State private var displayName: String = ""
@@ -99,6 +99,12 @@ struct FriendProfileView: View {
                     await fetchFriendStatus()
                     await viewModel.refreshQuietly(for: currentUsername)   // the Friends page underneath too
                 }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+                guard !username.isEmpty else { return }
+                fetchFriendProfile()
+                fetchFriendTrophies()
+                Task { await fetchFriendStatus() }
             }
             .alert("Revoke Calendar Access", isPresented: $showRevokeAlert) {
                 Button("Remove Their Events", role: .destructive) {
@@ -420,15 +426,7 @@ struct FriendProfileView: View {
         }
     }
 
-    private func trophyColor(for level: Int) -> Color {
-        switch level {
-        case 1: return Color(red: 205/255, green: 127/255, blue: 50/255)
-        case 2: return .gray
-        case 3: return .yellow
-        case 4: return .mint
-        default: return .primary
-        }
-    }
+    private func trophyColor(for level: Int) -> Color { TrophyDetailPopup.color(for: level) }
     
     private func fetchFriendStatus() async {
         do {

@@ -15,12 +15,14 @@ struct PaymentView: View {
             VStack(spacing: 16) {
                 header
                 planCard
+                includedCard
                 actionButtons
-                footer
+                // a lifetime member pays nothing: no renewal terms (unless they also have a subscription running)
+                if !isLifetimeOnly { footer }
             }
             .padding(20)
         }
-        .navigationTitle("Membership")
+        .navigationTitle("Membership & Billing")
         .navigationBarTitleDisplayMode(.inline)
         .task {
             await membership.refresh()
@@ -36,11 +38,17 @@ struct PaymentView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("PlotLine Plus")
                 .font(.title2).bold()
-            Text("A free week when you join, then your first month free when you subscribe. The first 100 accounts are free forever.")
+            Text(isLifetimeOnly
+                 ? "Thanks for being one of PlotLine's first 100 members."
+                 : "A free week when you join, then your first month free when you subscribe. The first 100 accounts are free forever.")
                 .font(.subheadline)
                 .foregroundColor(.secondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var isLifetimeOnly: Bool {
+        membership.status?.isLifetime == true && membership.status?.isSubscribed != true
     }
 
     private var planName: String {
@@ -77,6 +85,29 @@ struct PaymentView: View {
             }
             if let message {
                 Text(message).font(.footnote).foregroundColor(.red)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding()
+        .background(Color(.secondarySystemBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+    }
+
+    /// what the membership includes: a lifetime member's page was otherwise just the plan's name
+    private var includedCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(membership.status?.isLifetime == true || membership.status?.isSubscribed == true
+                 ? "Your membership includes" : "PlotLine Plus includes")
+                .font(.headline)
+            ForEach(PaywallView.features, id: \.1) { icon, text in
+                HStack(alignment: .top, spacing: 12) {
+                    Image(systemName: icon)
+                        .foregroundColor(.blue)
+                        .frame(width: 22)
+                    Text(text)
+                        .font(.subheadline)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

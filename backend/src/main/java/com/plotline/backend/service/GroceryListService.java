@@ -39,6 +39,15 @@ public class GroceryListService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.plotline.backend.push.PushService push;
 
+    // names as people typed them, for notification text (optional, like push)
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    com.plotline.backend.social.DisplayNames names;
+
+    /** "artyneon" → "ArtyNeon" in a notification */
+    private String shown(String username) {
+        return names != null && username != null ? names.of(username) : username;
+    }
+
     private void sendPush(String username, String title, String body, String destination) {
         if (push != null) push.send(username, new com.plotline.backend.push.PushService.Message(title, body, destination));
     }
@@ -767,7 +776,7 @@ public class GroceryListService {
         s3Client.putObject(PutObjectRequest.builder().bucket(BUCKET_NAME).key(inviteReceivedPath(normTo, inviteId)).build(),
                 RequestBody.fromBytes(bytes));
 
-        sendPush(normTo, "Grocery list shared", normFrom + " shared \"" + list.getName() + "\" with you.", "grocery");
+        sendPush(normTo, "Grocery list shared", shown(normFrom) + " shared \"" + list.getName() + "\" with you.", "grocery");
         return invite;
     }
 
@@ -898,19 +907,17 @@ public class GroceryListService {
             
             String itemName = node.has("name") ? node.get("name").asText() : "Unknown Item";
             int quantity = node.has("quantity") ? node.get("quantity").asInt(1) : 1;
-            
+            // a recipe amount ("15", "15 oz container") is one package, not fifteen
+            quantity = GroceryQuantity.toBuy(quantity, node.path("notes").asText(""));
+
             item.setName(itemName);
             item.setQuantity(quantity);
             item.setChecked(false);
             item.setPrice(0.0);
             item.setStore("");
     
-            // Check if the node has notes and set them if available
-            if (node.has("notes")) {
-                item.setNotes(node.get("notes").asText());
-            } else {
-                item.setNotes("");
-            }
+            // the AI's notes; an item sold in packs names the pack it's priced as ("1 carton (12), need 1")
+            item.setNotes(GroceryQuantity.packNote(itemName, quantity, node.path("notes").asText("")));
             
             items.add(item);
         }

@@ -42,6 +42,27 @@ class InvestingFeatureTest extends FeatureTestBase {
     }
 
     @Test
+    @DisplayName("A quiz portfolio saved with other amounts ($662) loads with amounts from today's budget line ($100)")
+    void savedPortfolioFollowsBudget() throws Exception {
+        User me = newUser();
+        ok(postJson(me, "/api/budget", Map.of("username", me.name(), "type", "monthly",
+                "budget", Map.of("Rent", 1200, "Brokerage", 100))));
+        String stale = "**VTI - 40%%**\n- **Allocation:** $264.80\n- **Reason:** Broad.\n\n"
+                + "**VXUS - 60%%**\n- **Allocation:** $397.20\n- **Reason:** World.";
+        ok(postJson(me, "/api/llm/portfolio/save-original", Map.of("username", me.name(),
+                "portfolio", stale, "riskTolerance", "Medium", "account", "BROKERAGE")));
+        String shown = ok(getAs(me, "/api/llm/portfolio/{u}", me.name()).param("account", "BROKERAGE")).get("portfolio").asText();
+        assertThat(shown).contains("**Allocation:** $40.00").contains("**Allocation:** $60.00").doesNotContain("264.80");
+
+        // an edit keeps the amount the person chose
+        String edited = "### Edited Portfolio:\n**VTI** - 100% - $250.00\n";
+        ok(postJson(me, "/api/llm/portfolio/save", Map.of("username", me.name(),
+                "portfolio", edited, "riskTolerance", "Edited", "account", "BROKERAGE")));
+        assertThat(ok(getAs(me, "/api/llm/portfolio/{u}", me.name()).param("account", "BROKERAGE")).get("portfolio").asText())
+                .isEqualTo(edited);
+    }
+
+    @Test
     @DisplayName("An edit without an account saves to Brokerage; a Roth IRA edit stays in the Roth IRA")
     void editEachAccount() throws Exception {
         User me = newUser();
@@ -124,6 +145,50 @@ class InvestingFeatureTest extends FeatureTestBase {
                 Map.of("username", me.name(), "portfolio", PORTFOLIO, "account", "BROKERAGE")));
         assertThat(result.toString()).contains("Well diversified");
         verify(tickerDirectory).check(List.of("VTI", "VXUS", "BND"));
+    }
+
+    @Test
+    @DisplayName("Rating the same holdings again gives the same rating without asking the AI; other holdings or the other account are rated afresh")
+    void ratingIsKept() throws Exception {
+        when(tickerDirectory.check(anyList())).thenReturn(new TickerDirectory.Check(List.of(), List.of()));
+        when(openAIService.ratePortfolio(anyString(), anyString(), anyList()))
+                .thenReturn("{\"overallScore\": 8, \"summary\": \"first\"}", "{\"overallScore\": 7, \"summary\": \"second\"}",
+                        "{\"overallScore\": 6, \"summary\": \"third\"}", "{\"overallScore\": 5, \"summary\": \"fourth\"}");
+        User me = newUser();
+        String holdings = "Holdings:\n- VTI: 60%\n- VXUS: 40%\n";
+
+        JsonNode first = ok(postJson(me, "/api/llm/portfolio/rate", Map.of("username", me.name(), "portfolio", holdings, "accountType", "BROKERAGE")));
+        assertThat(first.get("letter").asText()).isEqualTo("B+");
+        // spacing and case don't make it a different portfolio
+        JsonNode again = ok(postJson(me, "/api/llm/portfolio/rate", Map.of("username", me.name(),
+                "portfolio", "Holdings:\n- vti:  60%\n- VXUS: 40%", "accountType", "BROKERAGE")));
+        assertThat(again).isEqualTo(first);
+        verify(openAIService, org.mockito.Mockito.times(1)).ratePortfolio(anyString(), anyString(), anyList());
+
+        // the same holdings in the Roth IRA, and changed holdings, are rated afresh
+        assertThat(ok(postJson(me, "/api/llm/portfolio/rate", Map.of("username", me.name(), "portfolio", holdings, "accountType", "ROTH_IRA")))
+                .get("summary").asText()).isEqualTo("second");
+        assertThat(ok(postJson(me, "/api/llm/portfolio/rate", Map.of("username", me.name(),
+                "portfolio", "Holdings:\n- VTI: 70%\n- VXUS: 30%\n", "accountType", "BROKERAGE"))).get("summary").asText()).isEqualTo("third");
+
+        // someone else with the same holdings gets their own rating
+        User other = newUser();
+        assertThat(ok(postJson(other, "/api/llm/portfolio/rate", Map.of("username", other.name(), "portfolio", holdings, "accountType", "BROKERAGE")))
+                .get("summary").asText()).isEqualTo("fourth");
+    }
+
+    @Test
+    @DisplayName("An error from the AI isn't kept: the next try asks again")
+    void errorNotKept() throws Exception {
+        when(tickerDirectory.check(anyList())).thenReturn(new TickerDirectory.Check(List.of(), List.of()));
+        when(openAIService.ratePortfolio(anyString(), anyString(), anyList()))
+                .thenReturn("{\"error\": \"Something went wrong\"}", "{\"overallScore\": 9, \"summary\": \"ok\"}");
+        User me = newUser();
+        Map<String, String> body = Map.of("username", me.name(), "portfolio", "Holdings:\n- VOO: 100%\n", "accountType", "BROKERAGE");
+        assertThat(ok(postJson(me, "/api/llm/portfolio/rate", body)).has("error")).isTrue();
+        assertThat(ok(postJson(me, "/api/llm/portfolio/rate", body)).get("summary").asText()).isEqualTo("ok");
+        assertThat(ok(postJson(me, "/api/llm/portfolio/rate", body)).get("summary").asText()).isEqualTo("ok");
+        verify(openAIService, org.mockito.Mockito.times(2)).ratePortfolio(anyString(), anyString(), anyList());
     }
 
     @Test

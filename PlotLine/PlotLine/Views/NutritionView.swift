@@ -9,9 +9,12 @@ import PhotosUI
 // MARK: - Main View
 struct NutritionView: View {
     @Environment(\.colorScheme) var colorScheme
+    /// open the goal quiz once the saved goals have loaded (the Get Started card)
+    var opensGoals = false
+    @State private var openedGoals = false
     @State private var selectedDate = Date()
     @State private var entry: NutritionEntry?
-    @State private var isLoading = false
+    @State private var isLoading = true // the first load starts on appear
     // Each save replaces the whole day (and the whole favorites list) on the server, so nothing
     // is saved until the real one has loaded; otherwise a failed load would wipe it.
     @State private var dayLoaded = false
@@ -58,6 +61,8 @@ struct NutritionView: View {
     @State private var copyRequest: CopyRequest?
     @State private var expandedGroups: Set<String> = []
     @State private var groupToDelete: [FoodItem] = []
+    /// a logged food waiting on "Delete?" (deleting used to happen at once, unlike goals, meals and posts)
+    @State private var foodToDelete: FoodItem?
     @State private var copyTargetDate = Date()
 
     // Edit logged food
@@ -76,9 +81,12 @@ struct NutritionView: View {
 
     // Adding a saved meal: confirm which meal it goes to, then say it was added
     @State private var mealToAdd: SavedMeal?
+    @State private var savedMealToDelete: SavedMeal?
     @State private var favoriteToAdd: FoodItem?
     @State private var addedMessage: String?
     @State private var addedMessageTask: Task<Void, Never>?
+
+    @State private var judgingDays = false
 
     private let api = NutritionAPI.shared
 
@@ -154,6 +162,14 @@ struct NutritionView: View {
                             isPresented: Binding(get: { !groupToDelete.isEmpty }, set: { if !$0 { groupToDelete = [] } }),
                             titleVisibility: .visible) {
             Button("Delete Meal", role: .destructive) { deleteFoods(groupToDelete) }
+        }
+        .confirmationDialog("Delete \(foodToDelete?.name ?? "this food") from your log?",
+                            isPresented: Binding(get: { foodToDelete != nil }, set: { if !$0 { foodToDelete = nil } }),
+                            titleVisibility: .visible) {
+            Button("Delete Food", role: .destructive) {
+                if let food = foodToDelete { deleteFood(food) }
+                foodToDelete = nil
+            }
         }
         .sheet(isPresented: $showGoalSettings) {
             NutritionGoalView(goals: $userData.goals) { newGoal in
@@ -264,6 +280,10 @@ struct NutritionView: View {
                             .font(.caption)
                             .foregroundColor(PLColor.textSecondary)
                     }
+                    // one line each, shrunk to fit inside the ring at large text sizes
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+                    .padding(.horizontal, 14)
                 }
                 .frame(width: 130, height: 130)
 
@@ -323,8 +343,8 @@ struct NutritionView: View {
             Text("\(Int(grams))g")
                 .font(.system(.subheadline, design: .rounded).bold())
             if goal > 0 {
-                ProgressView(value: min(grams / goal, 1.0))
-                    .tint(grams > goal ? PLColor.danger : color)
+                MacroBar(fraction: grams / goal, color: grams > goal ? PLColor.danger : color)
+                    .padding(.horizontal, 10)
                 Text("/ \(Int(goal))g")
                     .font(.caption2)
                     .foregroundColor(PLColor.textSecondary)
@@ -371,6 +391,7 @@ struct NutritionView: View {
             addButton(icon: "barcode.viewfinder", label: "Barcode") { showBarcodeScanner = true }
             photoMenuButton
         }
+        .tileRow()
     }
 
     private var photoMenuButton: some View {
@@ -382,17 +403,7 @@ struct NutritionView: View {
                 Label("Choose from Library", systemImage: "photo.on.rectangle")
             }
         } label: {
-            VStack(spacing: 6) {
-                Image(systemName: "camera.fill")
-                    .font(.title2)
-                Text("Photo")
-                    .font(.caption.bold())
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 14)
-            .background(PLColor.tint.opacity(0.1))
-            .foregroundColor(PLColor.tint)
-            .clipShape(RoundedRectangle(cornerRadius: PLRadius.md))
+            tile(icon: "camera.fill", label: "Photo")
         }
     }
 
@@ -403,22 +414,30 @@ struct NutritionView: View {
             addButton(icon: "fork.knife", label: "Meals") { showSavedMeals = true }
             addButton(icon: "plus.rectangle.on.folder", label: "New Meal") { showCreateMeal = true }
         }
+        .tileRow()
     }
 
     private func addButton(icon: String, label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 6) {
-                Image(systemName: icon)
-                    .font(.title2)
-                Text(label)
-                    .font(.caption.bold())
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 14)
-            .background(PLColor.tint.opacity(0.1))
-            .foregroundColor(PLColor.tint)
-            .clipShape(RoundedRectangle(cornerRadius: PLRadius.md))
+        Button(action: action) { tile(icon: icon, label: label) }
+    }
+
+    /// one of the square buttons above: its label stays on one line (shrinking if it must) and it
+    /// fills the row's height, so the tiles stay even at large text sizes
+    private func tile(icon: String, label: String) -> some View {
+        VStack(spacing: 6) {
+            Image(systemName: icon)
+                .font(.title2)
+            Text(label)
+                .font(.caption.bold())
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
         }
+        .padding(.horizontal, 4)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.vertical, 14)
+        .background(PLColor.tint.opacity(0.1))
+        .foregroundColor(PLColor.tint)
+        .clipShape(RoundedRectangle(cornerRadius: PLRadius.md))
     }
 
     // MARK: - Food Log
@@ -432,7 +451,10 @@ struct NutritionView: View {
     private var foodLogCard: some View {
         VStack(alignment: .leading, spacing: PLSpacing.sm) {
             let foods = entry?.foods ?? []
-            if foods.isEmpty {
+            if foods.isEmpty && !dayLoaded && !isLoading {
+                // the day's log didn't load: "No foods logged yet" would be wrong
+                LoadFailedView(what: "this day's food log", retry: loadEntry)
+            } else if foods.isEmpty {
                 Text("No foods logged yet")
                     .foregroundColor(PLColor.textSecondary)
                     .frame(maxWidth: .infinity)
@@ -645,7 +667,7 @@ struct NutritionView: View {
                     Label("Move to Date", systemImage: "arrow.right.doc.on.clipboard")
                 }
                 Divider()
-                Button(role: .destructive) { deleteFood(food) } label: {
+                Button(role: .destructive) { foodToDelete = food } label: {
                     Label("Delete", systemImage: "trash")
                 }
             } label: {
@@ -750,17 +772,19 @@ struct NutritionView: View {
                                     .font(.caption2).foregroundColor(.secondary)
                             }
                             .padding(.vertical, 4)
+                            // the whole row is the button, not just the text
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                            Button(role: .destructive) {
-                                if let idx = userData.savedMeals.firstIndex(where: { $0.id == meal.id }) {
-                                    userData.savedMeals.remove(at: idx)
-                                    persistUserData()
-                                }
+                            // not role: .destructive, which slides the row away before the answer
+                            Button {
+                                savedMealToDelete = meal
                             } label: {
                                 Label("Delete", systemImage: "trash")
                             }
+                            .tint(.red)
                             Button {
                                 shopForMeal(meal)
                             } label: {
@@ -780,6 +804,16 @@ struct NutritionView: View {
             }
             .navigationBarTitle("Saved Meals", displayMode: .inline)
             .navigationBarItems(leading: Button("Done") { showSavedMeals = false })
+            .confirmationDialog("Delete \"\(savedMealToDelete?.name ?? "")\"?",
+                                isPresented: Binding(get: { savedMealToDelete != nil }, set: { if !$0 { savedMealToDelete = nil } }),
+                                titleVisibility: .visible, presenting: savedMealToDelete) { meal in
+                Button("Delete Saved Meal", role: .destructive) {
+                    userData.savedMeals.removeAll { $0.id == meal.id }
+                    persistUserData()
+                }
+            } message: { _ in
+                Text("Foods you've already logged from it stay. This can't be undone.")
+            }
             .alert("Add \"\(mealToAdd?.name ?? "")\" to \(selectedMealType.displayName)?",
                    isPresented: Binding(get: { mealToAdd != nil }, set: { if !$0 { mealToAdd = nil } }),
                    presenting: mealToAdd) { meal in
@@ -950,6 +984,11 @@ struct NutritionView: View {
                     userData = data
                     userDataLoaded = true
                     writeNutritionToWidget()
+                    creditFinishedDays()
+                    if opensGoals && !openedGoals {
+                        openedGoals = true
+                        showGoalSettings = true
+                    }
                 }
             } catch {
                 AppBanner.report("load your favorites and goals", error, retry: { loadUserData() })
@@ -1063,16 +1102,29 @@ struct NutritionView: View {
             }
         }
 
-        // Under goal: logged food and total calories ≤ calorie goal
-        if let goal = userData.goals, goal.calorieGoal > 0, !foods.isEmpty {
-            let total = entry?.totalCalories ?? 0
-            if total > 0 && total <= goal.calorieGoal {
-                let underGoalKey = "nutritionUnderGoalDate_\(username)"
-                if UserDefaults.standard.string(forKey: underGoalKey) != todayStr {
-                    UserDefaults.standard.set(todayStr, forKey: underGoalKey)
-                    Task { await ProfileAPI.incrementTrophy(username: username, trophyId: "nutrition-under-goal") }
+        // Goal Crusher is judged once the day is over (creditFinishedDays): it used to fire on the first food
+    }
+
+    /// Goal Crusher for each finished day since the last check (up to a week back) that ended close to the
+    /// calorie goal without going over
+    private func creditFinishedDays() {
+        guard !judgingDays else { return }
+        let username = UserDefaults.standard.string(forKey: "loggedInUsername") ?? ""
+        guard !username.isEmpty, let goal = userData.goals?.calorieGoal, goal > 0 else { return }
+        let key = "nutritionGoalJudgedThrough_\(username)"
+        let days = GoalCrusher.daysToJudge(lastJudged: UserDefaults.standard.string(forKey: key).flatMap(Plan.day))
+        guard !days.isEmpty else { return }
+        judgingDays = true
+        Task {
+            for day in days {
+                let logged: NutritionEntry?
+                do { logged = try await api.fetchEntries(for: day) } catch { break } // judged on a later visit
+                if let logged, GoalCrusher.met(calories: logged.totalCalories, goal: goal) {
+                    await ProfileAPI.incrementTrophy(username: username, trophyId: "nutrition-under-goal")
                 }
+                UserDefaults.standard.set(Plan.dayKey(day), forKey: key)
             }
+            await MainActor.run { judgingDays = false }
         }
     }
 
@@ -1479,21 +1531,16 @@ struct ManualFoodEntrySheet: View {
         NavigationStack {
             Form {
                 Section(header: Text("Food Info")) {
-                    TextField("Food name", text: $name).tint(PLColor.tint)
-                    TextField("Serving size (e.g. 1 cup, 100g)", text: $servingSize).tint(PLColor.tint)
-                    HStack {
-                        Text("Servings")
-                        TextField("1", text: $servings)
-                            .keyboardType(.decimalPad)
-                            .multilineTextAlignment(.trailing)
-                            .tint(PLColor.tint)
-                    }
+                    // each field keeps its label beside it, so a filled-in number still says what it is
+                    labeledField("Food", placeholder: "e.g. Greek yogurt", text: $name)
+                    labeledField("Serving size", placeholder: "1 cup, 100g", text: $servingSize)
+                    labeledField("Servings", placeholder: "1", text: $servings, number: true)
                 }
                 Section(header: Text("Nutrition per total servings")) {
-                    TextField("Calories", text: $calories).keyboardType(.decimalPad).tint(PLColor.tint)
-                    TextField("Protein (g)", text: $protein).keyboardType(.decimalPad).tint(PLColor.tint)
-                    TextField("Carbs (g)", text: $carbs).keyboardType(.decimalPad).tint(PLColor.tint)
-                    TextField("Fat (g)", text: $fat).keyboardType(.decimalPad).tint(PLColor.tint)
+                    labeledField("Calories", placeholder: "0", text: $calories, number: true)
+                    labeledField("Protein (g)", placeholder: "0", text: $protein, number: true)
+                    labeledField("Carbs (g)", placeholder: "0", text: $carbs, number: true)
+                    labeledField("Fat (g)", placeholder: "0", text: $fat, number: true)
                 }
             }
             .navigationBarTitle("Add Food", displayMode: .inline)
@@ -1515,6 +1562,18 @@ struct ManualFoodEntrySheet: View {
                 }
                 .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             )
+        }
+    }
+
+    private func labeledField(_ label: String, placeholder: String, text: Binding<String>, number: Bool = false) -> some View {
+        HStack {
+            Text(label)
+            Spacer()
+            TextField(placeholder, text: text)
+                .keyboardType(number ? .decimalPad : .default)
+                .multilineTextAlignment(.trailing)
+                .tint(PLColor.tint)
+                .accessibilityLabel(label)
         }
     }
 }
@@ -1708,4 +1767,58 @@ struct CameraPickerView: UIViewControllerRepresentable {
 struct MealPhoto: Identifiable {
     let id = UUID()
     let image: UIImage
+}
+
+private extension View {
+    /// a row of Nutrition's square buttons: all as tall as the tallest, and text grows only so far
+    func tileRow() -> some View {
+        fixedSize(horizontal: false, vertical: true)
+            .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+    }
+}
+
+/// Goal Crusher ("Stay under your calorie goal for the day"): a finished day that ended within the goal,
+/// at 80% of it or more so a day with only breakfast logged doesn't count
+enum GoalCrusher {
+    static func met(calories: Double, goal: Double) -> Bool {
+        goal > 0 && calories >= goal * 0.8 && calories <= goal
+    }
+
+    /// the finished days to judge, oldest first: after the last judged one (at most 7), through yesterday;
+    /// only yesterday the first time
+    static func daysToJudge(lastJudged: Date?, today: Date = Date(), calendar: Calendar = .current) -> [Date] {
+        guard let yesterday = calendar.date(byAdding: .day, value: -1, to: calendar.startOfDay(for: today)) else { return [] }
+        guard let lastJudged else { return [yesterday] }
+        let last = calendar.startOfDay(for: lastJudged)
+        var days: [Date] = []
+        var day = yesterday
+        while day > last && days.count < 7 {
+            days.append(day)
+            guard let before = calendar.date(byAdding: .day, value: -1, to: day) else { break }
+            day = before
+        }
+        return days.reversed()
+    }
+}
+
+/// A macro's progress bar. The system bar draws a sliver of color even at 0 g, which read as some
+/// eaten; this one is an empty track at 0.
+struct MacroBar: View {
+    let fraction: Double
+    let color: Color
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.secondary.opacity(0.2))
+                if fraction > 0 {
+                    Capsule().fill(color)
+                        .frame(width: max(geo.size.width * min(fraction, 1), 4))
+                }
+            }
+        }
+        .frame(height: 4)
+        .accessibilityElement()
+        .accessibilityValue("\(Int((min(max(fraction, 0), 1) * 100).rounded())) percent")
+    }
 }

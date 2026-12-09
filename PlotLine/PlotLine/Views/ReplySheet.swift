@@ -70,7 +70,7 @@ struct ReplySheet: View {
                                 .font(.caption)
                                 .foregroundColor(PLColor.textSecondary)
                         }
-                        Text(message.content)
+                        Text(ChatMessageRow.displayContent(message.content))
                             .font(.body)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -93,7 +93,7 @@ struct ReplySheet: View {
             }
             .scrollDismissesKeyboard(.interactively)
 
-            CommentComposer(text: $text, replyingTo: $replyingTo, sending: sending) {
+            CommentComposer(text: $text, replyingTo: $replyingTo, sending: sending, me: vm.username) {
                 sending = true
                 Task {
                     // sent: stay here, ready for the next one

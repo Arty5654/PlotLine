@@ -16,6 +16,7 @@ struct ArchivedGroceryListsView: View {
     @State private var errorMessage: String? = nil
     @State private var restoringIDs: Set<UUID> = []
     @State private var showDeleteAllConfirm = false
+    @State private var listToDelete: GroceryList?
     @State private var isDeletingAll = false
     @State private var alertMessage: String = ""
     @State private var showAlert = false
@@ -33,128 +34,192 @@ struct ArchivedGroceryListsView: View {
         return archivedLists.filter { $0.name.localizedCaseInsensitiveContains(q) }
     }
 
+    // body is split into small pieces: as one expression it was too much for the
+    // type checker on CI (Xcode 26), which gave up with "unable to type-check in reasonable time"
     var body: some View {
-        Group {
-            if isLoading && archivedLists.isEmpty {
-                List {
-                    ForEach(0..<5, id: \.self) { _ in rowSkeleton }
+        withDialogs(content)
+            .navigationTitle("Archived Lists")
+            .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .always))
+            .toolbar { deleteAllToolbar }
+            .onAppear { fetchArchivedGroceryLists() }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+                fetchArchivedGroceryLists()
+            }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if isLoading && archivedLists.isEmpty {
+            loadingState
+        } else if let errorMessage {
+            errorState(errorMessage)
+        } else if filteredLists.isEmpty {
+            emptyState
+        } else {
+            listContent
+        }
+    }
+
+    private var loadingState: some View {
+        List {
+            ForEach(0..<5, id: \.self) { _ in rowSkeleton }
+        }
+        .listStyle(.insetGrouped)
+        .disabled(true)
+    }
+
+    private func errorState(_ message: String) -> some View {
+        VStack(spacing: PLSpacing.md) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 40))
+                .foregroundColor(PLColor.danger)
+            Text("Couldn't load archived lists")
+                .font(.headline)
+            Text(message)
+                .font(.subheadline)
+                .foregroundColor(PLColor.textSecondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, PLSpacing.lg)
+            Button {
+                fetchArchivedGroceryLists()
+            } label: {
+                Text("Try Again")
+                    .font(.headline)
+                    .foregroundColor(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    .background(Color.blue)
+                    .clipShape(RoundedRectangle(cornerRadius: PLRadius.md))
+            }
+            .padding(.horizontal, PLSpacing.lg)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+        .padding()
+    }
+
+    private var emptyState: some View {
+        let title = searchText.isEmpty ? "No archived lists" : "No matches"
+        let detail = searchText.isEmpty
+            ? "Swipe left on an active list to archive it. You can restore it anytime."
+            : "Try a different search term."
+        return VStack(spacing: PLSpacing.md) {
+            Image(systemName: "archivebox")
+                .font(.system(size: 40))
+                .foregroundColor(PLColor.textSecondary)
+            Text(title)
+                .font(.headline)
+            Text(detail)
+                .font(.subheadline)
+                .foregroundColor(PLColor.textSecondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, PLSpacing.lg)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding()
+    }
+
+    private var listContent: some View {
+        List {
+            Section {
+                ForEach(filteredLists) { list in
+                    listRow(list)
                 }
-                .listStyle(.insetGrouped)
-                .disabled(true)
-            } else if let errorMessage {
-                VStack(spacing: PLSpacing.md) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 40))
-                        .foregroundColor(PLColor.danger)
-                    Text("Couldn't load archived lists")
-                        .font(.headline)
-                    Text(errorMessage)
-                        .font(.subheadline)
-                        .foregroundColor(PLColor.textSecondary)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, PLSpacing.lg)
-                    Button {
-                        fetchArchivedGroceryLists()
-                    } label: {
-                        Text("Try Again")
-                            .font(.headline)
-                            .foregroundColor(.white)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 12)
-                            .background(Color.blue)
-                            .clipShape(RoundedRectangle(cornerRadius: PLRadius.md))
-                    }
-                    .padding(.horizontal, PLSpacing.lg)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-                .padding()
-            } else if filteredLists.isEmpty {
-                VStack(spacing: PLSpacing.md) {
-                    Image(systemName: "archivebox")
-                        .font(.system(size: 40))
-                        .foregroundColor(PLColor.textSecondary)
-                    Text(searchText.isEmpty ? "No archived lists" : "No matches")
-                        .font(.headline)
-                    Text(searchText.isEmpty
-                         ? "Swipe left on an active list to archive it. You can restore it anytime."
-                         : "Try a different search term.")
-                        .font(.subheadline)
-                        .foregroundColor(PLColor.textSecondary)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, PLSpacing.lg)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding()
-            } else {
-                List {
-                    Section {
-                        ForEach(filteredLists) { list in
-                            NavigationLink(destination: ArchivedGroceryListDetailView(groceryList: list)) {
-                                row(for: list)
-                            }
-                            .swipeActions(edge: .trailing) {
-                                Button(role: .destructive) {
-                                    permanentlyDelete(list)
-                                } label: {
-                                    Label("Delete", systemImage: "trash")
-                                }
-                                Button {
-                                    restoreList(list)
-                                } label: {
-                                    Label("Restore", systemImage: "arrow.counterclockwise")
-                                }
-                                .tint(.blue)
-                                .disabled(restoringIDs.contains(list.id))
-                            }
-                        }
-                    } footer: {
-                        Text("\(filteredLists.count) archived \(filteredLists.count == 1 ? "list" : "lists")")
-                            .foregroundStyle(PLColor.textSecondary)
-                    }
-                }
-                .listStyle(.insetGrouped)
-                .refreshable { fetchArchivedGroceryLists() }
+            } footer: {
+                Text(countFooter)
+                    .foregroundStyle(PLColor.textSecondary)
             }
         }
-        .navigationTitle("Archived Lists")
-        .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .always))
-        .toolbar {
-            if !archivedLists.isEmpty {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button(role: .destructive) {
-                        showDeleteAllConfirm = true
-                    } label: {
-                        Label("Delete All", systemImage: "trash")
-                            .foregroundColor(.red)
-                    }
-                    .disabled(isDeletingAll)
+        .listStyle(.insetGrouped)
+        .refreshable { fetchArchivedGroceryLists() }
+    }
+
+    private var countFooter: String {
+        let n = filteredLists.count
+        return "\(n) archived \(n == 1 ? "list" : "lists")"
+    }
+
+    private func listRow(_ list: GroceryList) -> some View {
+        NavigationLink(destination: ArchivedGroceryListDetailView(groceryList: list)) {
+            row(for: list)
+        }
+        .swipeActions(edge: .trailing) {
+            // not role: .destructive, which slides the row away before the answer
+            Button {
+                listToDelete = list
+            } label: {
+                Label("Delete", systemImage: "trash")
+            }
+            .tint(.red)
+            // Restore is the button on the row itself
+        }
+    }
+
+    @ToolbarContentBuilder
+    private var deleteAllToolbar: some ToolbarContent {
+        if !archivedLists.isEmpty {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Button(role: .destructive) {
+                    showDeleteAllConfirm = true
+                } label: {
+                    Label("Delete All", systemImage: "trash")
+                        .foregroundColor(.red)
                 }
+                .disabled(isDeletingAll)
             }
         }
-        .confirmationDialog(
-            "Delete All Archived Lists?",
-            isPresented: $showDeleteAllConfirm,
-            titleVisibility: .visible
-        ) {
-            Button("Delete All", role: .destructive) { deleteAllArchived() }
-            Button("Cancel", role: .cancel) { }
-        } message: {
-            Text("This permanently removes all \(archivedLists.count) archived lists. This cannot be undone.")
-        }
-        .alert("Status", isPresented: $showAlert) {
-            Button("OK") { }
-        } message: {
-            Text(alertMessage)
-        }
-        .alert(spendingToUndo.map { "Remove $\(String(format: "%.2f", $0.spentAmount ?? 0)) from your spending?" } ?? "",
-               isPresented: Binding(get: { spendingToUndo != nil }, set: { if !$0 { spendingToUndo = nil } }),
-               presenting: spendingToUndo) { list in
-            Button("Remove It", role: .destructive) { undoSpending(for: list) }
-            Button("Keep It", role: .cancel) { }
-        } message: { list in
-            Text("When you archived \"\(list.name)\"\(spentDateText(list)), this trip added $\(String(format: "%.2f", list.spentAmount ?? 0)) to your grocery spending. If you didn't actually buy those items, remove it.")
-        }
-        .onAppear { fetchArchivedGroceryLists() }
+    }
+
+    // MARK: - Dialogs
+
+    private var listToDeleteShown: Binding<Bool> {
+        Binding(get: { listToDelete != nil }, set: { if !$0 { listToDelete = nil } })
+    }
+
+    private var spendingToUndoShown: Binding<Bool> {
+        Binding(get: { spendingToUndo != nil }, set: { if !$0 { spendingToUndo = nil } })
+    }
+
+    private static func dollars(_ amount: Double?) -> String {
+        String(format: "%.2f", amount ?? 0)
+    }
+
+    private var undoSpendingTitle: String {
+        guard let list = spendingToUndo else { return "" }
+        return "Remove $\(Self.dollars(list.spentAmount)) from your spending?"
+    }
+
+    private func undoSpendingMessage(_ list: GroceryList) -> String {
+        let amount = Self.dollars(list.spentAmount)
+        return "When you archived \"\(list.name)\"\(spentDateText(list)), this trip added $\(amount) to your grocery spending. If you didn't actually buy those items, remove it."
+    }
+
+    private func withDialogs<Content: View>(_ view: Content) -> some View {
+        let deleteAllMessage = "This permanently removes all \(archivedLists.count) archived lists. This cannot be undone."
+        let deleteOneTitle = "Delete \"\(listToDelete?.name ?? "")\"?"
+        return view
+            .confirmationDialog("Delete All Archived Lists?", isPresented: $showDeleteAllConfirm, titleVisibility: .visible) {
+                Button("Delete All", role: .destructive) { deleteAllArchived() }
+                Button("Cancel", role: .cancel) { }
+            } message: {
+                Text(deleteAllMessage)
+            }
+            .confirmationDialog(deleteOneTitle, isPresented: listToDeleteShown,
+                                titleVisibility: .visible, presenting: listToDelete) { list in
+                Button("Delete List", role: .destructive) { permanentlyDelete(list) }
+            } message: { _ in
+                Text("This permanently removes the list. This can't be undone.")
+            }
+            .alert("Status", isPresented: $showAlert) {
+                Button("OK") { }
+            } message: {
+                Text(alertMessage)
+            }
+            .alert(undoSpendingTitle, isPresented: spendingToUndoShown, presenting: spendingToUndo) { list in
+                Button("Remove It", role: .destructive) { undoSpending(for: list) }
+                Button("Keep It", role: .cancel) { }
+            } message: { list in
+                Text(undoSpendingMessage(list))
+            }
     }
 
     // MARK: - Row

@@ -17,6 +17,6 @@ struct TopGroceryListView: View {
                 .tabItem { Label("Archived", systemImage: "archivebox") }
                 .tag(2)
         }
-        .navigationTitle("Grocery")
+        .navigationTitle("Meals & Grocery")
     }
 }

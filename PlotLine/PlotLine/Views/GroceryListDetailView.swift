@@ -1,6 +1,63 @@
 import SwiftUI
 import UIKit
 
+// MARK: - Budget badge and share message
+
+/// The budget badge at the top of a grocery list. Before anything is checked off it shows the list's
+/// estimate (the same "~$" the Active Lists row shows) and compares that with what's left of the week's
+/// grocery budget; once items are checked it shows what's in the cart, with the estimate under it
+/// ("$7.98 in cart", "of ~$35.21 est."). Demo 4: the bare "$7.98" read as the list's total.
+struct GroceryBudgetBadge: Equatable {
+    let amount: String
+    /// the whole list's estimate, under the cart total once something is checked
+    let detail: String?
+    /// "$64.00 left this week" or "$3.29 over this week"; nil when there's no grocery budget to compare with
+    let status: String?
+    let isOver: Bool
+
+    /// `pending`: items whose price is still being estimated (the estimate is only "so far" until they're in)
+    init(items: [(price: Double?, checked: Bool)], weeklyBudget: Double, spentThisWeek: Double, pending: Int = 0) {
+        let checked = items.filter { $0.checked }.reduce(0.0) { $0 + ($1.price ?? 0) }
+        let estimate = items.reduce(0.0) { $0 + ($1.price ?? 0) }
+        let anyChecked = items.contains { $0.checked }
+        let pricing = pending > 0 ? "pricing \(pending) more…" : nil
+        if anyChecked {
+            amount = String(format: "$%.2f in cart", checked)
+            detail = estimate > checked + 0.005 ? String(format: "of ~$%.2f est.", estimate) + (pricing.map { " (\($0))" } ?? "") : pricing
+        } else if estimate > 0 {
+            amount = String(format: "~$%.2f est.", estimate) + (pending > 0 ? " so far" : "")
+            detail = pricing
+        } else if pending > 0 {
+            amount = "Estimating…"
+            detail = nil
+        } else {
+            amount = "$0.00"
+            detail = nil
+        }
+        guard weeklyBudget > 0 else { status = nil; isOver = false; return }
+        // the week's grocery budget less what's been spent (the cart isn't spent until the list is archived)
+        let remaining = weeklyBudget - spentThisWeek
+        if remaining < -0.005 {
+            status = String(format: "$%.2f over this week", -remaining)
+            isOver = true
+        } else {
+            status = String(format: "$%.2f left this week", max(0, remaining))
+            isOver = (anyChecked ? checked : estimate) > remaining + 0.005
+        }
+    }
+}
+
+enum GroceryShareResult {
+    /// What to tell them after the share sheet closes: nothing when they cancelled or closed it.
+    static func message(activity: UIActivity.ActivityType?, completed: Bool, error: Error?) -> String? {
+        if let error, (error as NSError).code != NSUserCancelledError {
+            return "There was an issue sharing the list."
+        }
+        guard completed else { return nil }
+        return activity == .copyToPasteboard ? "Your grocery list was copied." : "Your grocery list was shared."
+    }
+}
+
 // MARK: - View
 
 struct GroceryListDetailView: View {
@@ -18,7 +75,7 @@ struct GroceryListDetailView: View {
     @State private var selectedItem: GroceryItem? = nil
     @State private var isEditPresented: Bool = false
 
-    @State private var shareSuccess: Bool? = nil
+    @State private var shareMessage: String? = nil
     @State private var canArchiveList: Bool = false
     @State private var archiveSuccess: Bool? = nil
 
@@ -33,6 +90,9 @@ struct GroceryListDetailView: View {
     /// whether this account has a grocery budget (from the budget quiz); trips can only be added to spending with one
     @State private var hasGroceryBudget: Bool?
     @State private var isFinishing = false
+    /// a "Done Shopping" trip being added to spending; kept until the list is archived so retries reuse it
+    @State private var pendingTrip: PendingTrip?
+    struct PendingTrip { let id: UUID; let total: Double; let date: String }
 
     @State private var isGenerating: Bool = false
     // the list's recipe: made with the list ("From meal") or later with "Get Recipe"
@@ -42,6 +102,8 @@ struct GroceryListDetailView: View {
     @State private var openedRecipe: Meal?
     @State private var isOpeningRecipe = false
     @State private var errorMessage: String? = nil
+    @State private var errorTitle = "Something Went Wrong"
+    @State private var confirmEmptyArchive = false
     @State private var showError: Bool = false
     /// Price estimates run once per item, so the daily AI limit is only explained once per visit.
     @State private var shownAILimit = false
@@ -57,7 +119,11 @@ struct GroceryListDetailView: View {
     @StateObject private var locationManager = LocationManager()
     @State private var userLocation: String = "United States"
 
-    @AppStorage private var savedEstimate: Double
+    /// prices for items that have none (also what the Active Lists row shows as the list's "~$")
+    @ObservedObject private var estimator = GroceryPriceEstimator.shared
+    // see toggleChecked: a poll never undoes a box that was just ticked
+    @State private var togglesInFlight = 0
+    @State private var toggleCount = 0
     init(groceryList: GroceryList) {
         self.groceryList = groceryList
         // Seed with the items already carried by the list (canonical items for shared
@@ -65,13 +131,12 @@ struct GroceryListDetailView: View {
         _items = State(initialValue: groceryList.items)
         _members = State(initialValue: groceryList.members ?? [])
         _linkedMealName = State(initialValue: groceryList.mealName)
-        _savedEstimate = AppStorage(wrappedValue: 0, "estimate-\(groceryList.id.uuidString)")
     }
 
     private var adaptiveTextColor: Color {
         colorScheme == .dark ? .white : .blue
     }
-    private var itemText: String { totalItems == 1 ? "Item" : "Items" }
+    private var itemText: String { totalItems == 1 ? "item" : "items" }
 
     private var currentUsername: String {
         UserDefaults.standard.string(forKey: "loggedInUsername") ?? ""
@@ -107,7 +172,7 @@ struct GroceryListDetailView: View {
                                 Label(
                                     isOwner
                                         ? "Shared with \(memberCount - 1) friend\(memberCount - 1 == 1 ? "" : "s")"
-                                        : "Shared by \(groceryList.ownerUsername ?? groceryList.username)",
+                                        : "Shared by \(Usernames.shown(groceryList.ownerUsername ?? groceryList.username))",
                                     systemImage: "person.2.fill"
                                 )
                                 .font(.caption.bold())
@@ -120,19 +185,27 @@ struct GroceryListDetailView: View {
                         }
                         Spacer()
                         if let budget = groceryBudget {
-                            let checkedTotal = items.filter { $0.checked }.reduce(0.0) { $0 + ($1.price ?? 0.0) }
-                            let remaining = budget - weeklySpent
-                            let overBudget = checkedTotal > remaining
+                            let badge = GroceryBudgetBadge(items: items.map { ($0.price, $0.checked) },
+                                                           weeklyBudget: budget, spentThisWeek: weeklySpent,
+                                                           pending: items.filter { estimator.inFlight.contains($0.id) }.count)
+                            let overBudget = badge.isOver
                             VStack(alignment: .trailing, spacing: 2) {
                                 HStack(spacing: 4) {
                                     Image(systemName: "cart.fill")
-                                    Text(String(format: "$%.2f", checkedTotal))
+                                    Text(badge.amount)
                                         .fontWeight(.semibold)
                                 }
                                 .font(.caption.bold())
-                                Text(String(format: "$%.2f left", max(0, remaining)))
-                                    .font(.caption2)
-                                    .foregroundColor(overBudget ? PLColor.danger : PLColor.textSecondary)
+                                if let detail = badge.detail {
+                                    Text(detail)
+                                        .font(.caption2)
+                                        .foregroundColor(PLColor.textSecondary)
+                                }
+                                if let status = badge.status {
+                                    Text(status)
+                                        .font(.caption2)
+                                        .foregroundColor(overBudget ? PLColor.danger : PLColor.textSecondary)
+                                }
                             }
                             .padding(.vertical, 6)
                             .padding(.horizontal, 10)
@@ -150,8 +223,8 @@ struct GroceryListDetailView: View {
                                 }
                             }
                             Button {
+                                shareMessage = nil
                                 shareGroceryList()
-                                shareSuccess = nil
                             } label: {
                                 Label("Export as Text", systemImage: "square.and.arrow.up")
                             }
@@ -173,8 +246,11 @@ struct GroceryListDetailView: View {
                                         .foregroundColor(PLColor.textSecondary)
                                 }
                                 Spacer()
+                                // archive (or leave a shared list) anytime; the archive keeps what's checked.
+                                // With nothing checked it's a quiet button that asks first, not a green "go".
+                                let asksFirst = Self.archiveAsksFirst(isOwner: isOwner, checked: purchasedItems)
                                 Button {
-                                    archiveList()
+                                    if asksFirst { confirmEmptyArchive = true } else { archiveList() }
                                 } label: {
                                     HStack(spacing: 6) {
                                         Image(systemName: isOwner ? "archivebox.fill" : "person.badge.minus")
@@ -182,17 +258,17 @@ struct GroceryListDetailView: View {
                                             .fontWeight(.semibold)
                                     }
                                     .font(.subheadline)
-                                    .foregroundColor(.white)
+                                    .foregroundColor(asksFirst ? PLColor.textSecondary : .white)
                                     .padding(.vertical, 7)
                                     .padding(.horizontal, 12)
-                                    // archive (or leave a shared list) anytime; the archive keeps what's checked
-                                    .background(PLColor.success)
+                                    .background(asksFirst ? PLColor.textSecondary.opacity(0.12) : PLColor.success)
                                     .clipShape(RoundedRectangle(cornerRadius: 10))
                                 }
                             }
 
                             ProgressView(value: completionRatio)
-                                .tint(canArchiveList ? PLColor.success : adaptiveTextColor)
+                                // from the items themselves, so it turns green the moment the last one is checked (not after a reload)
+                                .tint(completionRatio >= 1 ? PLColor.success : adaptiveTextColor)
                         }
                         .plCard()
                     }
@@ -245,11 +321,32 @@ struct GroceryListDetailView: View {
                                                     .foregroundColor(PLColor.textSecondary)
                                             }
                                         }
+                                        // the AI's notes ("ensure egg-free", sizes) used to show only in the export
+                                        if let notes = Self.visibleNotes(item.notes) {
+                                            Text(notes)
+                                                .font(.caption)
+                                                .italic()
+                                                .foregroundColor(PLColor.textSecondary)
+                                                .fixedSize(horizontal: false, vertical: true)
+                                        }
                                         if let price = item.price, price > 0 {
                                             Text("~$\(price, specifier: "%.2f") est.")
                                                 .font(.caption.bold())
                                                 .foregroundColor(item.checked ? PLColor.success : PLColor.textSecondary)
                                                 .transition(.opacity.combined(with: .scale))
+                                        } else if estimator.inFlight.contains(item.id) {
+                                            // still being priced: not "No estimate yet", which is for one that failed
+                                            HStack(spacing: 4) {
+                                                ProgressView().controlSize(.mini)
+                                                Text("Estimating price…")
+                                            }
+                                            .font(.caption)
+                                            .foregroundColor(PLColor.textSecondary)
+                                        } else {
+                                            // the estimate failed (e.g. today's AI limit); it's tried again next time the list opens
+                                            Text("No estimate yet")
+                                                .font(.caption)
+                                                .foregroundColor(PLColor.textSecondary)
                                         }
                                         // On a shared list, show who checked the item off
                                         if isShared, item.checked, let by = item.checkedBy, !by.isEmpty {
@@ -379,6 +476,7 @@ struct GroceryListDetailView: View {
                     userLocation = state
                 }
                 // else keep "United States" default
+                GroceryPriceEstimator.lastLocation = userLocation
             }
         }
         .task {
@@ -393,13 +491,21 @@ struct GroceryListDetailView: View {
                 await refreshListMeta()
             }
         }
+        // back from the background: show a friend's changes now, not at the next 5s poll
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+            Task {
+                await syncItemsFromServer()
+                await refreshListMeta()
+            }
+            fetchGroceryBudget()
+        }
         .onChange(of: items) { _, _ in
             canArchiveList = isListCompleted()
         }
-        .alert("Share Result", isPresented: .constant(shareSuccess != nil)) {
-            Button("OK") { shareSuccess = nil }
+        .alert("Share Result", isPresented: .constant(shareMessage != nil)) {
+            Button("OK") { shareMessage = nil }
         } message: {
-            Text(shareSuccess == true ? "Your grocery list was shared successfully." : "There was an issue sharing the list.")
+            Text(shareMessage ?? "")
         }
         .alert("Archive Result", isPresented: .constant(archiveSuccess != nil)) {
             Button("OK") { archiveSuccess = nil }
@@ -414,7 +520,29 @@ struct GroceryListDetailView: View {
         } message: {
             Text(mealCreatedMessage)
         }
-        .alert("Error", isPresented: $showError) {
+        .confirmationDialog("Archive without checking anything off?", isPresented: $confirmEmptyArchive,
+                            titleVisibility: .visible) {
+            Button("Archive List") { archiveList() }
+            Button("Cancel", role: .cancel) { }
+        } message: {
+            Text("Nothing on this list is checked off yet. You can restore it from Archived anytime.")
+        }
+        .onReceive(estimator.$prices) { applyEstimates($0) }
+        .onChange(of: items) { _, new in
+            // the Active Lists row's "~$": what the items add up to now
+            let total = new.reduce(0.0) { $0 + ($1.price ?? 0) }
+            if total > 0 { estimator.setTotal(total, for: groceryList.id) }
+        }
+        .onReceive(estimator.$limitMessage) { message in
+            // today's AI limit for price estimates: said once per visit
+            guard let message, !shownAILimit else { return }
+            shownAILimit = true
+            estimator.limitMessage = nil
+            errorTitle = AILimitError.alertTitle
+            errorMessage = message
+            showError = true
+        }
+        .alert(errorTitle, isPresented: $showError) {
             Button("OK") { }
         } message: {
             Text(errorMessage ?? "An unknown error occurred.")
@@ -472,9 +600,7 @@ struct GroceryListDetailView: View {
                 // Only the owner drives estimation so members opening a shared list don't
                 // each re-run the same OpenAI estimates; the price persists for everyone.
                 if isOwner {
-                    for item in fetchedItems where (item.price ?? 0) == 0 {
-                        estimateCostForNewItem(itemID: item.id, name: item.name, quantity: item.quantity)
-                    }
+                    estimator.estimateMissing(listId: groceryList.id, items: fetchedItems, location: userLocation)
                 }
             } catch {
                 AppBanner.report("load the list", error, retry: { fetchItems() })
@@ -488,8 +614,11 @@ struct GroceryListDetailView: View {
     // hammering the estimate endpoint on every poll.
     @MainActor
     func syncItemsFromServer() async {
+        let togglesBefore = toggleCount
         do {
             let fetched = try await GroceryListAPI.getItems(listId: groceryList.id.uuidString)
+            // a poll from before a tap (or during one) would undo the box the person just flipped
+            guard togglesInFlight == 0, toggleCount == togglesBefore else { return }
             if fetched != items {
                 items = fetched
             }
@@ -523,71 +652,36 @@ struct GroceryListDetailView: View {
     }
 
     func addItemToList() {
-        guard !newItemName.isEmpty else { return }
+        guard !newItemName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        // take the typed item and clear the field before saving: the empty field disables
+        // Add to List, so a quick second tap can't save the same item again
+        let name = newItemName
+        let quantity = newItemQuantity
+        newItemName = ""
+        newItemQuantity = 1
         Task {
             do {
                 let listIdString = groceryList.id.uuidString
-                let newItem = GroceryItem(listId: groceryList.id, id: UUID(), name: newItemName, quantity: newItemQuantity, checked: false, price: nil, store: "", notes: "")
+                let newItem = GroceryItem(listId: groceryList.id, id: UUID(), name: name, quantity: quantity, checked: false, price: nil, store: "", notes: "")
                 try await GroceryListAPI.addItem(listId: listIdString, item: newItem)
                 items.append(newItem)
-                estimateCostForNewItem(itemID: newItem.id, name: newItem.name, quantity: newItem.quantity)
-                newItemName = ""
-                newItemQuantity = 1
+                estimator.estimateMissing(listId: groceryList.id, items: items, location: userLocation)
             } catch {
-                AppBanner.report("add \(newItemName)", error) // the item stays typed in
+                // put it back so it can be retried, unless something new was typed meanwhile
+                if newItemName.isEmpty {
+                    newItemName = name
+                    newItemQuantity = quantity
+                }
+                AppBanner.report("add \(name)", error)
             }
         }
     }
 
-    func estimateCostForNewItem(itemID: UUID, name: String, quantity: Int) {
-        let payload: [String: Any] = [
-            "location": userLocation,
-            "items": [["name": name, "quantity": quantity]]
-        ]
-        guard let jsonData = try? JSONSerialization.data(withJSONObject: payload),
-              let url = URL(string: "\(BackendConfig.baseURLString)/api/groceryLists/estimate-grocery-cost-live")
-        else { return }
-
-        var request = URLRequest(url: url)
-        BackendConfig.addApiKey(to: &request)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = jsonData
-
-        URLSession.shared.dataTask(with: request) { data, response, _ in
-            if let limit = AILimitError.from(data, response) {
-                DispatchQueue.main.async {
-                    guard !shownAILimit else { return }
-                    shownAILimit = true
-                    errorMessage = "Prices couldn't be estimated. \(limit.message)"
-                    showError = true
-                }
-                return
-            }
-            guard let data = data,
-                  let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
-                  let estimatedCost = try? JSONDecoder().decode(Double.self, from: data),
-                  estimatedCost > 0
-            else {
-                print("[GroceryEstimate] Could not estimate price for '\(name)'")
-                return
-            }
-            DispatchQueue.main.async {
-                if let idx = items.firstIndex(where: { $0.id == itemID }) {
-                    items[idx].price = estimatedCost
-                    savedEstimate = items.reduce(0.0) { $0 + ($1.price ?? 0.0) }
-                    // Persist price to S3 so it won't be re-estimated on next open
-                    let updated = items[idx]
-                    Task {
-                        try? await GroceryListAPI.updateItem(
-                            listId: groceryList.id.uuidString,
-                            itemId: itemID.uuidString,
-                            updatedItem: updated
-                        )
-                    }
-                }
-            }
-        }.resume()
+    /// a price the estimator found: onto the item here (it saves it to the list itself)
+    func applyEstimates(_ prices: [UUID: Double]) {
+        for i in items.indices where (items[i].price ?? 0) == 0 {
+            if let price = prices[items[i].id] { items[i].price = price }
+        }
     }
 
     func deleteItem(_ item: GroceryItem) {
@@ -602,22 +696,22 @@ struct GroceryListDetailView: View {
         }
     }
 
+    /// The box flips right away; the server is told after. Each tap is a toggle on the server too,
+    /// so two quick taps end where they started on both sides. A failed tap is flipped back.
     func toggleChecked(item: GroceryItem) {
+        guard let index = items.firstIndex(where: { $0.id == item.id }) else { return }
+        let user = currentUsername
+        items[index] = items[index].toggled(by: user)
+        togglesInFlight += 1
+        toggleCount += 1
         Task {
+            defer { togglesInFlight -= 1 }
             do {
-                let listIdString = groceryList.id.uuidString
-                let nowChecked = !item.checked
-                // Optimistically record who checked it (mirrors the backend)
-                let updatedItem = GroceryItem(
-                    listId: groceryList.id, id: item.id, name: item.name, quantity: item.quantity,
-                    checked: nowChecked, price: item.price, store: item.store, notes: item.notes,
-                    checkedBy: nowChecked ? currentUsername : nil
-                )
-                try await GroceryListAPI.toggleChecked(listId: listIdString, itemId: item.id.uuidString)
-                if let index = items.firstIndex(where: { $0.id == item.id }) {
-                    items[index] = updatedItem
-                }
+                try await GroceryListAPI.toggleChecked(listId: groceryList.id.uuidString, itemId: item.id.uuidString)
             } catch {
+                if let i = items.firstIndex(where: { $0.id == item.id }) {
+                    items[i] = items[i].toggled(by: user)
+                }
                 AppBanner.report("update \(item.name)", error)
             }
         }
@@ -626,8 +720,9 @@ struct GroceryListDetailView: View {
     func shareGroceryList() {
         let shareText = convertGroceryListToText(groceryList: groceryList)
         let activityViewController = UIActivityViewController(activityItems: [shareText], applicationActivities: nil)
-        activityViewController.completionWithItemsHandler = { _, completed, _, _ in
-            shareSuccess = completed
+        activityViewController.completionWithItemsHandler = { activity, completed, _, error in
+            // closing or cancelling the sheet isn't a failure, so it says nothing
+            shareMessage = GroceryShareResult.message(activity: activity, completed: completed, error: error)
         }
         if let windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
            let topController = windowScene.windows.first?.rootViewController {
@@ -657,25 +752,46 @@ struct GroceryListDetailView: View {
     // Finish shopping: optionally record the checked-item spend, then archive the list
     // and return to the lists screen. Works even when nothing is checked off.
     func finishShopping(recordCost: Bool) {
+        // a trip already recorded (archiving failed after it, or a retry) is the same trip: same id,
+        // amount and day, so it's never added twice
+        if let trip = pendingTrip {
+            isFinishing = true
+            Task { await recordAndArchive(trip) }
+            return
+        }
         let total = items.filter { $0.checked }.reduce(0.0) { $0 + ($1.price ?? 0.0) }
         guard recordCost, total > 0, hasGroceryBudget != false else {
             archiveList()
             return
         }
+        let trip = PendingTrip(id: UUID(), total: total, date: GroceryCosts.today())
+        pendingTrip = trip
         isFinishing = true
-        Task {
-            let date = GroceryCosts.today()
-            do {
-                try await GroceryCosts.record(total, on: date)
-            } catch {
-                isFinishing = false
-                AppBanner.report("add this trip to your spending", error, retry: { finishShopping(recordCost: true) })
-                return // the list stays open so nothing is lost
-            }
-            WidgetDataWriter.refreshFinancialData()
-            // the archived list remembers it, so restoring can offer to take it back
-            archiveList(spentAmount: total, spentDate: date)
+        Task { await recordAndArchive(trip) }
+    }
+
+    private func recordAndArchive(_ trip: PendingTrip) async {
+        do {
+            try await GroceryCosts.record(trip.total, on: trip.date, tripId: trip.id)
+        } catch {
+            isFinishing = false
+            AppBanner.report("add this trip to your spending", error, retry: { finishShopping(recordCost: true) })
+            return // the list stays open so nothing is lost
         }
+        WidgetDataWriter.refreshFinancialData()
+        // the archived list remembers it, so restoring can offer to take it back
+        archiveList(spentAmount: trip.total, spentDate: trip.date)
+    }
+
+    /// an item's notes as shown under it, or nil when there are none
+    static func visibleNotes(_ notes: String?) -> String? {
+        guard let text = notes?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+        return text
+    }
+
+    /// the owner archiving a list with nothing checked off is asked first; leaving a shared list isn't
+    static func archiveAsksFirst(isOwner: Bool, checked: Int) -> Bool {
+        isOwner && checked == 0
     }
 
     func archiveList(spentAmount: Double? = nil, spentDate: String? = nil) {
@@ -686,6 +802,7 @@ struct GroceryListDetailView: View {
                 isFinishing = false
                 switch result {
                 case .success:
+                    pendingTrip = nil
                     // Return to the active lists screen once archived (or left, for shared lists)
                     presentationMode.wrappedValue.dismiss()
                 case .failure(let error):
@@ -728,16 +845,17 @@ struct GroceryListDetailView: View {
             }
         } label: {
             HStack(spacing: 8) {
+                // the spinner takes the icon's place while it works (not both)
                 if busy { ProgressView().tint(.white) }
                 switch recipeAction {
                 case .view:
-                    Image(systemName: "book.pages")
+                    if !busy { Image(systemName: "book.pages") }
                     Text("View Recipe")
                 case .get:
-                    Image(systemName: "sparkles")
+                    if !busy { Image(systemName: "sparkles") }
                     Text(isGenerating ? "Making recipe…" : "Get Recipe")
                 case .generate:
-                    Image(systemName: "sparkles")
+                    if !busy { Image(systemName: "sparkles") }
                     Text(isGenerating ? "Generating…" : "Generate Meal")
                 }
             }
@@ -771,6 +889,7 @@ struct GroceryListDetailView: View {
                     listID: groceryList.id.uuidString, groceryListItems: items.map { ($0.name, $0.quantity) })
                 if result.contains("\"incompatible\"") || result.hasPrefix("INCOMPATIBLE:") {
                     isGenerating = false
+                    errorTitle = "Couldn't Make a Recipe"
                     errorMessage = "Couldn't make a recipe from this list. Please try again."
                     showError = true
                     return
@@ -783,6 +902,7 @@ struct GroceryListDetailView: View {
             } catch {
                 isGenerating = false
                 if let limit = error as? AILimitError {
+                    errorTitle = AILimitError.alertTitle
                     errorMessage = limit.message
                     showError = true
                 } else {
@@ -852,11 +972,13 @@ struct GroceryListDetailView: View {
                            let reason = dict["reason"] as? String {
                             dietaryMessage = "This meal cannot be made with your dietary restrictions: \n\n \(reason)"
                             showDietaryInfo = true
+                            errorTitle = "Can't Make This Meal"
                             errorMessage = "Cannot create meal: \(reason)"
                             showError = true
                         } else {
                             dietaryMessage = "This meal is not compatible with your dietary restrictions."
                             showDietaryInfo = true
+                            errorTitle = "Can't Make This Meal"
                             errorMessage = "This meal is not compatible with your dietary restrictions."
                             showError = true
                         }
@@ -881,6 +1003,7 @@ struct GroceryListDetailView: View {
             } catch {
                 await MainActor.run {
                     isGenerating = false
+                    errorTitle = AILimitError.alertTitle(for: error, otherwise: "Couldn't Make a Meal")
                     errorMessage = error.localizedDescription
                     showError = true
                     print("Error generating meal: \(error)")

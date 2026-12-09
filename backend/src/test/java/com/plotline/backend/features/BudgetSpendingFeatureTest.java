@@ -21,15 +21,15 @@ class BudgetSpendingFeatureTest extends FeatureTestBase {
     }
 
     @Test
-    @DisplayName("Saving a monthly budget also saves the matching weekly budget (÷4)")
+    @DisplayName("Saving a monthly budget also saves the matching weekly budget (× 12 ÷ 52, as on the dashboard)")
     void monthlyBudgetScalesToWeekly() throws Exception {
         User me = newUser();
         ok(postJson(me, "/api/budget", Map.of("username", me.name(), "type", "monthly",
                 "budget", Map.of("Rent", 1200.0, "Food", 400.0))));
 
         assertThat(budget(me, "monthly").get("Rent").asDouble()).isEqualTo(1200.0);
-        assertThat(budget(me, "weekly").get("Rent").asDouble()).isEqualTo(300.0);
-        assertThat(budget(me, "weekly").get("Food").asDouble()).isEqualTo(100.0);
+        assertThat(budget(me, "weekly").get("Rent").asDouble()).isCloseTo(276.92, org.assertj.core.data.Offset.offset(0.01));
+        assertThat(budget(me, "weekly").get("Food").asDouble()).isCloseTo(92.31, org.assertj.core.data.Offset.offset(0.01));
     }
 
     @Test
@@ -112,7 +112,7 @@ class BudgetSpendingFeatureTest extends FeatureTestBase {
         assertThat(fixed.toString()).contains("Rent");
         String id = fixed.get(0).get("id").asText();
 
-        JsonNode month = ok(getAs(me, "/api/costs/monthly/{u}", me.name()).param("month", "2026-10"));
+        JsonNode month = ok(getAs(me, "/api/costs/monthly/{u}", me.name()).param("month", java.time.YearMonth.now().toString()));
         assertThat(month.get("totals").get("Rent").asDouble()).isEqualTo(950.0);
         assertThat(month.get("fixedCosts")).hasSize(1);
 
@@ -278,5 +278,94 @@ class BudgetSpendingFeatureTest extends FeatureTestBase {
 
         JsonNode october = ok(getAs(me, "/api/costs/{u}/monthly", me.name()).param("date", "2026-10-31")).get("costs");
         assertThat(october.get("Groceries").asDouble()).isEqualTo(65.5);
+    }
+
+    @Test
+    @DisplayName("Undoing a receipt takes its amounts off the week and the month; if it can't, the app is told")
+    void undoReceipt() throws Exception {
+        User me = newUser();
+        for (String type : List.of("weekly", "monthly")) {
+            ok(postJson(me, "/api/costs/add-dated", Map.of("username", me.name(), "type", type,
+                    "date", "2026-10-12", "costs", Map.of("Groceries", 28.23, "Household", 5.0))));
+        }
+        ok(postJson(me, "/api/costs/undo-receipt", Map.of("username", me.name(), "date", "2026-10-12",
+                "costs", Map.of("Groceries", 28.23))));
+        JsonNode week = ok(getAs(me, "/api/costs/{u}/weekly", me.name()).param("date", "2026-10-12")).get("costs");
+        assertThat(week.path("Groceries").asDouble()).isZero();
+        assertThat(week.get("Household").asDouble()).isEqualTo(5.0);
+        JsonNode month = ok(getAs(me, "/api/costs/{u}/monthly", me.name()).param("date", "2026-10-12")).get("costs");
+        assertThat(month.path("Groceries").asDouble()).isZero();
+
+        // nothing saved yet for that week: nothing to take off, and that's fine
+        ok(postJson(me, "/api/costs/undo-receipt", Map.of("username", me.name(), "date", "2026-03-04",
+                "costs", Map.of("Groceries", 10.0))));
+
+        // a file that can't be read used to be treated as empty, so the undo "worked" and the app then
+        // added the edited amounts on top of the old ones
+        s3.putObject(b -> b.bucket("plotline-database-bucket").key("users/" + me.name() + "/costs/weekly/2026-W42.json"),
+                software.amazon.awssdk.core.sync.RequestBody.fromString("not json"));
+        call(postJson(me, "/api/costs/undo-receipt", Map.of("username", me.name(), "date", "2026-10-12",
+                "costs", Map.of("Household", 5.0))), 500);
+    }
+
+    @Test
+    @DisplayName("A grocery trip sent again with the same entryId (a retry) is only counted once")
+    void groceryTripCountsOnce() throws Exception {
+        User me = newUser();
+        Map<String, Object> trip = Map.of("username", me.name(), "date", "2026-10-12",
+                "costs", Map.of("Groceries", 42.0), "entryId", "grocery-trip-A");
+        for (String type : List.of("weekly", "monthly")) {
+            Map<String, Object> body = new java.util.HashMap<>(trip);
+            body.put("type", type);
+            assertThat(ok(postJson(me, "/api/costs/add-dated", body)).get("alreadyAdded").asBoolean()).isFalse();
+        }
+        // the weekly half went through again, the monthly one too: neither counts twice
+        for (String type : List.of("weekly", "monthly")) {
+            Map<String, Object> body = new java.util.HashMap<>(trip);
+            body.put("type", type);
+            assertThat(ok(postJson(me, "/api/costs/add-dated", body)).get("alreadyAdded").asBoolean()).isTrue();
+        }
+        // another trip the same day still counts
+        ok(postJson(me, "/api/costs/add-dated", Map.of("username", me.name(), "type", "weekly", "date", "2026-10-12",
+                "costs", Map.of("Groceries", 8.0), "entryId", "grocery-trip-B")));
+        // and without an id (receipts, older apps) every add counts, as before
+        ok(postJson(me, "/api/costs/add-dated", Map.of("username", me.name(), "type", "weekly", "date", "2026-10-12",
+                "costs", Map.of("Groceries", 1.0))));
+
+        JsonNode week = ok(getAs(me, "/api/costs/{u}/weekly", me.name()).param("date", "2026-10-12")).get("costs");
+        assertThat(week.get("Groceries").asDouble()).isEqualTo(51.0);
+        JsonNode month = ok(getAs(me, "/api/costs/{u}/monthly", me.name()).param("date", "2026-10-12")).get("costs");
+        assertThat(month.get("Groceries").asDouble()).isEqualTo(42.0);
+    }
+
+    @Test
+    @DisplayName("Adding to a week whose file can't be read fails, instead of saving over what was spent")
+    void addDoesNotOverwriteUnreadableWeek() throws Exception {
+        User me = newUser();
+        String key = "users/" + me.name() + "/costs/weekly/2026-W42.json";
+        s3.putObject(b -> b.bucket("plotline-database-bucket").key(key),
+                software.amazon.awssdk.core.sync.RequestBody.fromString("not json"));
+        call(postJson(me, "/api/costs/add-dated", Map.of("username", me.name(), "type", "weekly", "date", "2026-10-12",
+                "costs", Map.of("Groceries", 5.0))), 500);
+        assertThat(new String(s3.getObjectAsBytes(b -> b.bucket("plotline-database-bucket").key(key)).asByteArray()))
+                .isEqualTo("not json"); // left alone
+    }
+
+    @Test
+    @DisplayName("Saving a day on Monthly Costs with an amount set to 0 clears it, from the month and the week")
+    void zeroClearsADay() throws Exception {
+        User me = newUser();
+        ok(postJson(me, "/api/costs/merge-dated", Map.of("username", me.name(), "type", "monthly", "date", "2026-10-12",
+                "costs", Map.of("Eating Out", 12.0, "Gas", 30.0))));
+        // what the app sends now when Eating Out is cleared: every category on screen, 0 included
+        ok(postJson(me, "/api/costs/merge-dated", Map.of("username", me.name(), "type", "monthly", "date", "2026-10-12",
+                "costs", Map.of("Eating Out", 0.0, "Gas", 30.0))));
+
+        JsonNode month = ok(getAs(me, "/api/costs/{u}/monthly", me.name()).param("date", "2026-10-12")).get("costs");
+        assertThat(month.path("Eating Out").asDouble()).isZero();
+        assertThat(month.get("Gas").asDouble()).isEqualTo(30.0);
+        JsonNode week = ok(getAs(me, "/api/costs/{u}/weekly", me.name()).param("date", "2026-10-12")).get("costs");
+        assertThat(week.path("Eating Out").asDouble()).isZero();
+        assertThat(week.get("Gas").asDouble()).isEqualTo(30.0);
     }
 }

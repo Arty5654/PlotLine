@@ -13,6 +13,14 @@ struct AILimitError: LocalizedError {
 
     var errorDescription: String? { message }
 
+    /// the alert title for this limit, instead of a bare "Error"
+    static let alertTitle = "Daily AI Limit Reached"
+
+    /// "Daily AI Limit Reached" for the limit, otherwise the screen's own title for what failed
+    static func alertTitle(for error: Error, otherwise: String) -> String {
+        error is AILimitError ? alertTitle : otherwise
+    }
+
     /// The server's message if this response is the daily AI limit, nil otherwise.
     static func from(_ data: Data?, _ response: URLResponse?) -> AILimitError? {
         guard let http = response as? HTTPURLResponse, http.statusCode == 429 else { return nil }

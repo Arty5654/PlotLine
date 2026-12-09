@@ -13,6 +13,7 @@ public class EventRequest {
   private String recurrenceRule;
   private String recurrenceEnd;
   private List<String> excludedDates;
+  private String detachedFrom;
   private String startDate; // or use a date/time type if desired
   private String endDate;
   private String eventType;
@@ -152,5 +153,13 @@ public class EventRequest {
 
   public void setExcludedDates(List<String> excludedDates) {
     this.excludedDates = excludedDates;
+  }
+
+  public String getDetachedFrom() {
+    return detachedFrom;
+  }
+
+  public void setDetachedFrom(String detachedFrom) {
+    this.detachedFrom = detachedFrom;
   }
 }

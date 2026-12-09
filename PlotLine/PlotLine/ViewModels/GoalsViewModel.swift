@@ -232,6 +232,10 @@ struct LongTermGoal: Identifiable, Codable {
     var completedSteps: Int { steps.filter(\.isCompleted).count }
     /// every step checked off (a goal with no steps isn't "done")
     var isDone: Bool { !steps.isEmpty && completedSteps == steps.count }
+    /// "0 of 1 step", "2 of 3 steps" (demo 2026-12-08: "0 of 1 steps")
+    static func stepsLabel(_ done: Int, of total: Int) -> String {
+        "\(done) of \(total) step\(total == 1 ? "" : "s")"
+    }
 }
 
 struct LongTermStep: Identifiable, Codable {

@@ -22,7 +22,7 @@ struct PasswordResetView: View {
     @State private var didReset = false
     @State private var errorMessage: String?
 
-    @FocusState private var focusedField: Field?
+    @State private var focusedField: Field? // drives AuthField's UIKit fields
     enum Field { case username, phone, code, password, confirm }
 
     private var canSendCode: Bool {
@@ -72,7 +72,7 @@ struct PasswordResetView: View {
 
             AuthField(icon: "phone", placeholder: "Phone number on your account", text: phoneBinding,
                       focus: $focusedField, field: .phone,
-                      contentType: .telephoneNumber, keyboard: .numberPad,
+                      contentType: .telephoneNumber, keyboard: .numberPad, submitLabel: .done,
                       isInvalid: !rawPhone.isEmpty && rawPhone.count != 10)
 
             if let errorMessage { AuthMessage(text: errorMessage) }
@@ -90,7 +90,8 @@ struct PasswordResetView: View {
         VStack(spacing: 12) {
             AuthField(icon: "number", placeholder: "6-digit code", text: codeBinding,
                       focus: $focusedField, field: .code,
-                      contentType: .oneTimeCode, keyboard: .numberPad)
+                      contentType: .oneTimeCode, keyboard: .numberPad,
+                      onSubmit: { focusedField = .password })
 
             AuthField(icon: "lock", placeholder: "New password", text: $newPassword,
                       focus: $focusedField, field: .password,

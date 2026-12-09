@@ -29,6 +29,16 @@ class TickerDirectoryTest {
     }
 
     @Test
+    @DisplayName("A saved portfolio's holdings are read in the app's own formats (quiz and edited), and typed ones still work")
+    void savedHoldings() {
+        assertThat(TickerDirectory.savedHoldings("1. **VTI - 40%%**\n   - **Allocation:** $40\n   - **Reason:** Broad.\n2. **DVY - 10%**\n   - **Allocation:** $10"))
+            .containsExactly("VTI", "DVY");
+        assertThat(TickerDirectory.savedHoldings("**VTI** - 40% - $40.00\n**BRK.B** - 60% - $60.00")).containsExactly("VTI", "BRK.B");
+        assertThat(TickerDirectory.savedHoldings("- VTI: 60%\n- BND: 40%")).containsExactly("VTI", "BND");
+        assertThat(TickerDirectory.holdings("**VTI** - 40% - $40.00")).isEmpty(); // why the old reader found nothing
+    }
+
+    @Test
     @DisplayName("Listed stocks and ETFs pass (BRK-B = BRK.B); made-up ones don't; cash and crypto are fine; funds go to the AI")
     void check() {
         TickerDirectory tickers = new TickerDirectory(() -> directory("VTI", "BRK.B", "SPY"));

@@ -33,6 +33,9 @@ struct NutritionGoalView: View {
     @State private var editProtein = ""
     @State private var editCarbs = ""
     @State private var editFat = ""
+    /// macros the calorie field scales from: the goal's, or the last ones typed by hand
+    @State private var macroBase: (protein: Double, carbs: Double, fat: Double) = (0, 0, 0)
+    @State private var macrosTypedByHand = false
 
     // Retake quiz from existing goal
     @State private var showRetakeQuiz = false
@@ -56,9 +59,11 @@ struct NutritionGoalView: View {
             }
             .navigationBarTitle(goals != nil && goals!.calorieGoal > 0 && !showRetakeQuiz ? "Your Goal" : "Calorie Quiz", displayMode: .inline)
             .navigationBarItems(
-                leading: Button(showRetakeQuiz ? "Back" : "Cancel") {
+                leading: Button(leadingTitle) {
                     if showRetakeQuiz {
                         showRetakeQuiz = false
+                    } else if isEditing {
+                        isEditing = false // back to the goal, nothing saved
                     } else {
                         dismiss()
                     }
@@ -71,6 +76,13 @@ struct NutritionGoalView: View {
                 }
             }
         }
+    }
+
+    // looking at a goal: nothing to cancel, so Done; editing: Cancel goes back to it unsaved
+    private var leadingTitle: String {
+        if showRetakeQuiz { return "Back" }
+        if isEditing { return "Cancel" }
+        return goals.map { $0.calorieGoal > 0 } == true ? "Done" : "Cancel"
     }
 
     // MARK: - Trailing Nav Button
@@ -137,7 +149,7 @@ struct NutritionGoalView: View {
         Group {
             Section {
                 VStack(spacing: 16) {
-                    Text("\(Int(existing.calorieGoal))")
+                    Text(Int(existing.calorieGoal).formatted())
                         .font(.system(size: 48, weight: .bold, design: .rounded))
                         .foregroundColor(PLColor.tint)
                     Text("calories / day")
@@ -157,8 +169,8 @@ struct NutritionGoalView: View {
 
             if let quiz = existing.quizData {
                 Section(header: Text("Based On")) {
-                    detailRow("BMR", value: "\(Int(quiz.bmr)) cal")
-                    detailRow("TDEE", value: "\(Int(quiz.tdee)) cal")
+                    detailRow("BMR", value: "\(Int(quiz.bmr).formatted()) cal")
+                    detailRow("TDEE", value: "\(Int(quiz.tdee).formatted()) cal")
                     detailRow("Goal", value: quiz.weightGoal.displayName)
                     detailRow("Activity", value: quiz.activityLevel.displayName)
                 }
@@ -170,6 +182,8 @@ struct NutritionGoalView: View {
                     editProtein = "\(Int(existing.proteinGoal))"
                     editCarbs = "\(Int(existing.carbsGoal))"
                     editFat = "\(Int(existing.fatGoal))"
+                    macroBase = (existing.proteinGoal, existing.carbsGoal, existing.fatGoal)
+                    macrosTypedByHand = false
                     isEditing = true
                 } label: {
                     Label("Edit Goal", systemImage: "pencil")
@@ -185,7 +199,9 @@ struct NutritionGoalView: View {
                 HStack {
                     Text("Daily Goal")
                     Spacer()
-                    TextField("cal", text: $editCalories)
+                    TextField("cal", text: caloriesBinding(
+                        // a quiz goal is worked out the quiz's way, unless its macros were set by hand
+                        quiz: existing.source == .quiz && !macrosTypedByHand ? existing.quizData : nil))
                         .keyboardType(.numberPad)
                         .multilineTextAlignment(.trailing)
                         .frame(width: 100)
@@ -193,11 +209,11 @@ struct NutritionGoalView: View {
                 }
             }
 
-            Section(header: Text("Macros (grams)")) {
+            Section(header: Text("Macros (grams)"), footer: macroFooter) {
                 HStack {
                     Text("Protein")
                     Spacer()
-                    TextField("g", text: $editProtein)
+                    TextField("g", text: macroBinding($editProtein))
                         .keyboardType(.numberPad)
                         .multilineTextAlignment(.trailing)
                         .frame(width: 80)
@@ -206,7 +222,7 @@ struct NutritionGoalView: View {
                 HStack {
                     Text("Carbs")
                     Spacer()
-                    TextField("g", text: $editCarbs)
+                    TextField("g", text: macroBinding($editCarbs))
                         .keyboardType(.numberPad)
                         .multilineTextAlignment(.trailing)
                         .frame(width: 80)
@@ -215,7 +231,7 @@ struct NutritionGoalView: View {
                 HStack {
                     Text("Fat")
                     Spacer()
-                    TextField("g", text: $editFat)
+                    TextField("g", text: macroBinding($editFat))
                         .keyboardType(.numberPad)
                         .multilineTextAlignment(.trailing)
                         .frame(width: 80)
@@ -223,12 +239,42 @@ struct NutritionGoalView: View {
                 }
             }
 
-            Section {
-                Button("Cancel") {
-                    isEditing = false
-                }
-                .foregroundColor(.red)
-            }
+        }
+    }
+
+    /// Typing a calorie goal works the macros out again, so they still add up to it.
+    private func caloriesBinding(quiz: QuizData?) -> Binding<String> {
+        Binding(
+            get: { editCalories },
+            set: { text in
+                editCalories = text
+                guard let cal = Double(text), cal > 0 else { return }
+                let m = NutritionGoals.macros(forCalories: cal, from: macroBase, quiz: quiz)
+                editProtein = "\(Int(m.protein.rounded()))"
+                editCarbs = "\(Int(m.carbs.rounded()))"
+                editFat = "\(Int(m.fat.rounded()))"
+            })
+    }
+
+    /// A macro typed by hand: later calorie changes keep this split.
+    private func macroBinding(_ field: Binding<String>) -> Binding<String> {
+        Binding(
+            get: { field.wrappedValue },
+            set: { text in
+                field.wrappedValue = text
+                macrosTypedByHand = true
+                macroBase = (Double(editProtein) ?? 0, Double(editCarbs) ?? 0, Double(editFat) ?? 0)
+            })
+    }
+
+    @ViewBuilder
+    private var macroFooter: some View {
+        if let cal = Double(editCalories), cal > 0 {
+            let fromMacros = NutritionGoals.calories(protein: Double(editProtein) ?? 0, carbs: Double(editCarbs) ?? 0,
+                                                     fat: Double(editFat) ?? 0)
+            let off = abs(fromMacros - cal) > max(25, cal * 0.03)
+            Text("These add up to \(Int(fromMacros.rounded()).formatted()) cal\(off ? ", not your \(Int(cal).formatted()) cal goal." : ".")")
+                .foregroundColor(off ? .orange : .secondary)
         }
     }
 
@@ -397,7 +443,7 @@ struct NutritionGoalView: View {
                     .font(.headline)
                     .foregroundColor(.secondary)
 
-                Text("\(Int(cal))")
+                Text(Int(cal).formatted())
                     .font(.system(size: 56, weight: .bold, design: .rounded))
                     .foregroundColor(PLColor.tint)
                 Text("calories / day")
@@ -412,8 +458,8 @@ struct NutritionGoalView: View {
                 .padding(.horizontal)
 
                 VStack(alignment: .leading, spacing: 8) {
-                    detailRow("BMR", value: "\(Int(data.bmr)) cal")
-                    detailRow("TDEE", value: "\(Int(data.tdee)) cal")
+                    detailRow("BMR", value: "\(Int(data.bmr).formatted()) cal")
+                    detailRow("TDEE", value: "\(Int(data.tdee).formatted()) cal")
                     detailRow("Goal", value: data.weightGoal.displayName)
                     detailRow("Activity", value: data.activityLevel.displayName)
                 }

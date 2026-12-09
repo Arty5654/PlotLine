@@ -80,3 +80,32 @@ struct PlanMathTests {
         #expect(RentCheck.verdict(rent: 2000, grossMonthly: 5000) == .tooMuch)
     }
 }
+
+struct DemoFixTests {
+    @Test("Paycheck and Rent Check use the quiz's insurance, like the budget's take-home")
+    func quizInsurance() {
+        let answers = PlanAPI.quizAnswers(["yearlyIncome": 72000, "state": "TX", "monthlyNet": 4590.69,
+                                           "insurance": ["payFrequency": 26, "health": 45.5, "dental": 10, "vision": "5.6"]])
+        #expect(abs(answers.insurancePerPaycheck - 61.1) < 0.001)
+        #expect(answers.payPeriods == 26)
+        #expect(abs(answers.insuranceYearly - 1588.6) < 0.001)
+        #expect(PlanAPI.quizAnswers(["yearlyIncome": 72000]).insuranceYearly == 0)
+    }
+
+    @Test("Monthly Budget's rent warning follows Rent Check: 30% of pay before taxes")
+    func rentWarning() {
+        // the demo: $1,650 rent on $72k is 28% of gross: fine (it was flagged against take-home)
+        #expect(BudgetInputView.rentWarning(rent: 1650, grossMonthly: 6000) == nil)
+        #expect(BudgetInputView.rentWarning(rent: 2100, grossMonthly: 6000) == "Rent is 35% of your pay before taxes (the usual rule is 30%).")
+        #expect(BudgetInputView.rentWarning(rent: 2100, grossMonthly: 0) == nil)
+    }
+
+    @Test("Get Started: nutrition goals count once a calorie goal is saved")
+    @MainActor
+    func nutritionStep() {
+        #expect(GetStartedModel.hasNutritionGoal(Data(#"{"favorites":[],"goals":{"calorieGoal":2100}}"#.utf8)))
+        #expect(!GetStartedModel.hasNutritionGoal(Data(#"{"favorites":[],"goals":{"calorieGoal":0}}"#.utf8)))
+        #expect(!GetStartedModel.hasNutritionGoal(Data(#"{"favorites":[]}"#.utf8)))
+        #expect(GetStartedModel.Step.allCases == [.quiz, .nutrition, .goal, .friends, .notifications])
+    }
+}

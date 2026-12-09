@@ -17,6 +17,7 @@ struct CalendarView: View {
     @State private var showingGoogleImport = false
     @State private var showingAppleImport = false
     @State private var calendarToDisconnect: String?   // "Google" or "Apple"
+    @State private var opened = false
     private let monthColumns = Array(repeating: GridItem(.flexible()), count: 7)
 
     var body: some View {
@@ -64,6 +65,7 @@ struct CalendarView: View {
                 } else {
                     WeekContent(viewModel: viewModel).environmentObject(friendVM)
                 }
+                CalendarLegend()
 
                 VStack(spacing: PLSpacing.sm) {
                     Button { showingAddEventSheet = true } label: {
@@ -121,7 +123,7 @@ struct CalendarView: View {
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(event.title)
                                             .font(.subheadline.weight(.semibold))
-                                        Text([event.addedBy.map { "From \($0)" }, formatEventDate(event.startDate)]
+                                        Text([event.addedBy.map { "From \(Usernames.shown($0))" }, formatEventDate(event.startDate)]
                                                 .compactMap { $0 }.joined(separator: " · "))
                                             .font(.caption)
                                             .foregroundColor(PLColor.textSecondary)
@@ -158,7 +160,7 @@ struct CalendarView: View {
                                         Text(event.title)
                                             .font(.subheadline.weight(.semibold))
                                         if let addedBy = event.addedBy {
-                                            Text("Added by \(addedBy)")
+                                            Text("Added by \(Usernames.shown(addedBy))")
                                                 .font(.caption)
                                                 .foregroundColor(PLColor.textSecondary)
                                         }
@@ -195,7 +197,7 @@ struct CalendarView: View {
                                         Circle()
                                             .fill(viewModel.friendColors[friend] ?? .purple)
                                             .frame(width: 8, height: 8)
-                                        Text(friend)
+                                        Text(Usernames.shown(friend))
                                             .font(.caption)
                                             .foregroundColor(PLColor.textSecondary)
                                     }
@@ -209,7 +211,8 @@ struct CalendarView: View {
             .padding(.horizontal, PLSpacing.lg)
             .padding(.vertical, PLSpacing.md)
                 .onAppear {
-                    viewModel.showMonthView()
+                    // month the first time; coming back from a day or an event keeps the week they were on
+                    if !opened { opened = true; viewModel.showMonthView() }
                     viewModel.fetchEvents()
                     viewModel.fetchAccessData()
                     viewModel.fetchFriendCalendars()
@@ -253,6 +256,8 @@ struct CalendarView: View {
                         .environmentObject(friendVM)
                 }
             }
+            .navigationTitle("Calendar")
+            .navigationBarTitleDisplayMode(.inline)
     }
 
     private func formatEventDate(_ date: Date) -> String {
@@ -345,6 +350,13 @@ struct MonthContent: View {
                                     .clipShape(Circle())
 
                                 HStack(spacing: 3) {
+                                    // today's filled circle hides the day's color, so today shows it as a dot instead
+                                    if isToday, let color = eventColor(day) {
+                                        Circle()
+                                            .fill(color)
+                                            .frame(width: 6, height: 6)
+                                            .accessibilityLabel("Has events")
+                                    }
                                     ForEach(friendDots, id: \.self) { friend in
                                         Circle()
                                             .fill(viewModel.friendColors[friend] ?? .purple)
@@ -367,23 +379,44 @@ struct MonthContent: View {
     }
     
     private func colorForDay(_ day: Date) -> Color {
-        // Get all events for this day
-        let dayEvents = viewModel.eventsOnDay(day)
-        if dayEvents.isEmpty {
-            return .clear
-        }
+        eventColor(day)?.opacity(0.2) ?? .clear
+    }
 
+    /// the day's color (see the legend): bills first, then subscriptions, goals, other events; nil with nothing on
+    private func eventColor(_ day: Date) -> Color? {
+        let dayEvents = viewModel.eventsOnDay(day)
+        if dayEvents.isEmpty { return nil }
         if dayEvents.contains(where: { $0.eventType == "rent" || $0.eventType == "bill" }) {
-            // on rent due dates, color red
-            return Color.red.opacity(0.2)
+            return .red
         } else if dayEvents.contains(where: { $0.eventType.lowercased().starts(with: "subscription") }) {
-            // on subscription due dates, color yellow
-            return Color.yellow.opacity(0.2)
-        } else if dayEvents.contains(where: { $0.eventType.lowercased().starts(with: "weekly-goal")}) {
-            // on goal dates, green
-            return Color.green.opacity(0.2)
+            return .yellow
+        } else if dayEvents.contains(where: { $0.eventType.lowercased().starts(with: "weekly-goal") }) {
+            return .green
         } else {
-            return Color.blue.opacity(0.2)
+            return .blue
+        }
+    }
+}
+
+/// What the day colors and dots mean (the same in the month, week and day views).
+struct CalendarLegend: View {
+    var body: some View {
+        HStack(spacing: PLSpacing.md) {
+            item("Events", .blue)
+            item("Bills", .red)
+            item("Subscriptions", .yellow)
+            item("Goals", .green)
+        }
+        .font(.caption)
+        .foregroundColor(PLColor.textSecondary)
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func item(_ label: String, _ color: Color) -> some View {
+        HStack(spacing: 4) {
+            Circle().fill(color).frame(width: 8, height: 8)
+            Text(label).lineLimit(1)
         }
     }
 }

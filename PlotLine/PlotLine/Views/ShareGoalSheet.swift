@@ -155,7 +155,7 @@ struct ShareGoalSheet: View {
             HStack(spacing: 12) {
                 FriendProfilePicture(username: friend)
                     .frame(width: 28, height: 28)
-                Text(friend).foregroundColor(.primary)
+                Text(Usernames.shown(friend)).foregroundColor(.primary)
                 Spacer()
                 Image(systemName: isOn ? "checkmark.circle.fill" : "circle")
                     .foregroundStyle(isOn ? PLColor.tint : Color.secondary)
@@ -209,7 +209,7 @@ struct ShareGoalSheet: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(longTerm.title).font(.headline)
                 let done = longTerm.steps.filter(\.isCompleted).count
-                Text("Long-term goal · \(done) of \(longTerm.steps.count) steps done")
+                Text("Long-term goal · \(LongTermGoal.stepsLabel(done, of: longTerm.steps.count)) done")
                     .font(.caption)
                     .foregroundColor(PLColor.textSecondary)
             }

@@ -25,6 +25,23 @@ public class BudgetFiles {
         this.s3 = s3;
     }
 
+    /** a monthly amount per week: a year's worth spread over 52 weeks (the one weekly formula everywhere) */
+    public static double perWeek(double monthly) {
+        return monthly * 12.0 / 52.0;
+    }
+
+    /** a weekly amount per month */
+    public static double perMonth(double weekly) {
+        return weekly * 52.0 / 12.0;
+    }
+
+    /** the weekly copy of a monthly budget */
+    public static Map<String, Double> weeklyCopy(Map<String, Double> monthly) {
+        Map<String, Double> weekly = new LinkedHashMap<>();
+        monthly.forEach((c, v) -> weekly.put(c, perWeek(v == null ? 0 : v)));
+        return weekly;
+    }
+
     /** category → monthly amount (empty before the budget quiz) */
     public Map<String, Double> monthly(String user) {
         Map<String, Object> edited = read("users/%s/monthly-budget-edited.json".formatted(user));
@@ -40,8 +57,7 @@ public class BudgetFiles {
 
     /** the monthly budget and its weekly copy, in the format POST /api/budget saves */
     public void save(String user, Map<String, Double> monthly) throws Exception {
-        Map<String, Double> weekly = new LinkedHashMap<>();
-        monthly.forEach((c, v) -> weekly.put(c, v / 4.0));
+        Map<String, Double> weekly = weeklyCopy(monthly);
         for (var copy : Map.of("monthly", monthly, "weekly", weekly).entrySet()) {
             byte[] bytes = json.writeValueAsBytes(new BudgetRequest(user, copy.getKey(), copy.getValue()));
             s3.uploadFile("users/%s/%s-budget-edited.json".formatted(user, copy.getKey()), new ByteArrayInputStream(bytes), bytes.length);

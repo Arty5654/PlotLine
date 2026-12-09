@@ -27,9 +27,29 @@ struct ReceiptUploadView: View {
     @State private var showEditSheet: Bool = false
     @State private var editableCosts: [String: Double] = [:]
     @State private var isUndoing: Bool = false
+    /// this photo's costs are already added: Submit stays off until another photo is picked (or it's undone)
+    @State private var receiptAdded: Bool = false
+
+    /// a scan, an undo or an edit is talking to the server: nothing else may start (or leave) until it's done
+    private var isBusy: Bool { isUploading || isUndoing }
 
     private var canUndoOrEdit: Bool {
         !lastAddedCosts.isEmpty && resultMessage != nil
+    }
+
+    enum Banner: Hashable { case result, error }
+
+    /// a new, non-empty message gets scrolled into view; clearing one doesn't move the page
+    static func shouldReveal(_ message: String?) -> Bool {
+        guard let message else { return false }
+        return !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func reveal(_ banner: Banner, with proxy: ScrollViewProxy) {
+        // wait a turn so the card is laid out before scrolling to it
+        DispatchQueue.main.async {
+            withAnimation(.easeInOut(duration: 0.35)) { proxy.scrollTo(banner, anchor: .bottom) }
+        }
     }
 
     private var username: String {
@@ -37,6 +57,7 @@ struct ReceiptUploadView: View {
     }
 
     var body: some View {
+        ScrollViewReader { proxy in
         ScrollView {
             VStack(spacing: PLSpacing.lg) {
                 // Header
@@ -72,29 +93,39 @@ struct ReceiptUploadView: View {
                             }
                         }
                         
-                        HStack(spacing: PLSpacing.sm) {
-                            PhotosPicker(selection: $imagePickerItem, matching: .images) {
-                                Label("Retake", systemImage: "arrow.counterclockwise")
-                                    .frame(maxWidth: .infinity)
+                        // a different photo (from Photos or the camera) on one row, sending it below: the
+                        // labels fit on one line each, so the buttons are the same height
+                        VStack(spacing: PLSpacing.sm) {
+                            HStack(spacing: PLSpacing.sm) {
+                                PhotosPicker(selection: $imagePickerItem, matching: .images) {
+                                    Label("Choose Another", systemImage: "photo")
+                                        .lineLimit(1)
+                                        .frame(maxWidth: .infinity)
+                                }
+                                .buttonStyle(OutlineButton(tint: PLColor.tint))
+                                .disabled(isBusy)
+
+                                Button {
+                                    showCameraPicker = true
+                                } label: {
+                                    Label("Take Photo", systemImage: "camera")
+                                        .lineLimit(1)
+                                        .frame(maxWidth: .infinity)
+                                }
+                                .buttonStyle(OutlineButton(tint: PLColor.tint))
+                                .disabled(isBusy)
                             }
-                            .buttonStyle(OutlineButton(tint: PLColor.tint))
-                            
-                             Button {
-                                 showCameraPicker = true
-                             } label: {
-                                 Label("Take Photo", systemImage: "camera")
-                                     .frame(maxWidth: .infinity)
-                             }
-                             .buttonStyle(OutlineButton(tint: PLColor.tint))
-                            
+
                             Button {
                                 uploadReceipt()
                             } label: {
-                                Label("Submit to AI", systemImage: "sparkles")
+                                Label(receiptAdded ? "Added" : "Submit to AI",
+                                      systemImage: receiptAdded ? "checkmark" : "sparkles")
+                                    .lineLimit(1)
                                     .frame(maxWidth: .infinity)
                             }
                             .buttonStyle(PrimaryButton())
-                            .disabled(isUploading)
+                            .disabled(isUploading || receiptAdded)
                         }
                     } else {
                         VStack(spacing: PLSpacing.md) {
@@ -152,7 +183,7 @@ struct ReceiptUploadView: View {
                                         .frame(maxWidth: .infinity)
                                 }
                                 .buttonStyle(OutlineButton(tint: PLColor.danger))
-                                .disabled(isUndoing)
+                                .disabled(isBusy)
 
                                 Button {
                                     editableCosts = lastAddedCosts
@@ -162,6 +193,7 @@ struct ReceiptUploadView: View {
                                         .frame(maxWidth: .infinity)
                                 }
                                 .buttonStyle(OutlineButton(tint: PLColor.tint))
+                                .disabled(isBusy)
                             }
                         }
                     }
@@ -172,6 +204,7 @@ struct ReceiptUploadView: View {
                         RoundedRectangle(cornerRadius: PLRadius.md)
                             .stroke(PLColor.success.opacity(0.2))
                     )
+                    .id(Banner.result)
                 }
                 
                 // Error banner
@@ -191,6 +224,7 @@ struct ReceiptUploadView: View {
                         RoundedRectangle(cornerRadius: PLRadius.md)
                             .stroke(PLColor.danger.opacity(0.2))
                     )
+                    .id(Banner.error)
                 }
                 
                 Spacer(minLength: 0)
@@ -198,10 +232,34 @@ struct ReceiptUploadView: View {
             .padding(.horizontal, PLSpacing.lg)
             .padding(.vertical, PLSpacing.lg)
         }
+        // the result and error cards sit under the photo, often below the fold: bring them into view
+        .onChange(of: resultMessage) { _, message in
+            if Self.shouldReveal(message) { reveal(.result, with: proxy) }
+        }
+        .onChange(of: errorText) { _, message in
+            if Self.shouldReveal(message) { reveal(.error, with: proxy) }
+        }
+        }
         .navigationBarTitleDisplayMode(.inline)
+        // leaving mid-scan would lose the result (and its Undo) while the costs still get added,
+        // so Back (and the swipe back) wait until the server answers
+        .navigationBarBackButtonHidden(isBusy)
         .toolbar {
             ToolbarItem(placement: .principal) { Text("Receipt Scanner").font(.headline) }
+            if isBusy {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {} label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "chevron.left").fontWeight(.semibold)
+                            Text("Back")
+                        }
+                    }
+                    .disabled(true)
+                    .accessibilityHint("Available when the receipt is done processing")
+                }
+            }
         }
+        .interactiveDismissDisabled(isBusy)
         .tint(PLColor.accent)
         .sheet(isPresented: $showCategoryPrompt) {
             ManualCategoryAssignmentSheet(
@@ -236,9 +294,12 @@ struct ReceiptUploadView: View {
                 }
             }
         }
-        .onChange(of: selectedImage) { _, _ in
+        .onChange(of: selectedImage) { _, newImage in
+            // a new photo starts over; clearing it (after Undo) keeps the "undone" message showing
+            guard newImage != nil else { return }
             resultMessage = nil
             errorText = nil
+            receiptAdded = false
         }
         .onAppear { loadCategories() }
     }
@@ -290,7 +351,7 @@ extension ReceiptUploadView {
     }
 
     private func uploadReceipt() {
-        guard let image = selectedImage,
+        guard !receiptAdded, !isUploading, let image = selectedImage,
               let imageData = image.jpegData(compressionQuality: 0.8) else { return }
 
         let boundary = UUID().uuidString
@@ -377,6 +438,7 @@ extension ReceiptUploadView {
                     }
 
                     DispatchQueue.main.async {
+                        self.receiptAdded = true
                         self.lastAddedCosts = addedCosts
                         self.lastAddedDate = addedDate
                         handleParsedReceipt(parsed)
@@ -388,6 +450,14 @@ extension ReceiptUploadView {
                 DispatchQueue.main.async { self.errorText = "Failed to parse response." }
             }
         }.resume()
+    }
+
+    /// "Dining: Chipotle bowl – $12.50", or "Groceries – $28.23" when the item is just the category
+    static func resultLine(category: String, item: String, amount: Double) -> String {
+        let name = item.trimmingCharacters(in: .whitespacesAndNewlines)
+        let price = amount.dollars(cents: true)
+        return name.isEmpty || name.caseInsensitiveCompare(category) == .orderedSame
+            ? "\(category) – \(price)" : "\(category): \(name) – \(price)"
     }
 
     private func handleParsedReceipt(_ parsed: [String: [[String: Any]]]) {
@@ -405,7 +475,7 @@ extension ReceiptUploadView {
                         unmatchedItems.append(ReceiptItem(name: name, amount: amount))
                     }
                 } else {
-                    finalMessage += "\(category): \(name) - $\(String(format: "%.2f", amount))\n"
+                    finalMessage += Self.resultLine(category: category, item: name, amount: amount) + "\n"
                 }
             }
         }
@@ -488,11 +558,13 @@ extension ReceiptUploadView {
                     return
                 }
 
-                // Success - clear the state
-                self.resultMessage = "Receipt costs undone successfully"
+                // Success - clear the state (the photo too, so it can be scanned again from scratch)
                 self.lastAddedCosts = [:]
                 self.lastAddedDate = ""
                 self.selectedImage = nil
+                self.imagePickerItem = nil
+                self.receiptAdded = false
+                self.resultMessage = "Receipt costs undone successfully"
             }
         }.resume()
     }
@@ -530,11 +602,14 @@ extension ReceiptUploadView {
         undoRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
         undoRequest.httpBody = undoData
 
-        URLSession.shared.dataTask(with: undoRequest) { _, _, error in
-            if error != nil {
+        URLSession.shared.dataTask(with: undoRequest) { _, response, error in
+            // the old amounts have to come off first; if they didn't, adding the new ones would count both
+            let undone = error == nil && ((response as? HTTPURLResponse).map { (200...299).contains($0.statusCode) } ?? false)
+            if !undone {
                 DispatchQueue.main.async {
                     self.isUploading = false
-                    self.errorText = "Failed to undo before edit"
+                    self.showEditSheet = false
+                    self.errorText = "Couldn't change the amounts, so nothing was changed. Try again."
                 }
                 return
             }
@@ -549,7 +624,10 @@ extension ReceiptUploadView {
                         self.lastAddedCosts = updatedCosts
                         self.resultMessage = "Updated costs:\n" + updatedCosts.map { "\($0.key): $\(String(format: "%.2f", $0.value))" }.joined(separator: "\n")
                     } else {
-                        self.errorText = "Failed to save edited costs"
+                        // the old amounts are already off: there's nothing left here to undo or edit
+                        self.lastAddedCosts = [:]
+                        self.resultMessage = nil
+                        self.errorText = "The receipt's old amounts were removed, but the new ones couldn't be saved. Add them on Monthly Costs."
                     }
                 }
             }
@@ -709,6 +787,7 @@ private struct ManualCategoryAssignmentSheet: View {
                             Button("Cancel", role: .cancel) { newCategoryName = "" }
                         }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading) // as wide as the rows below
                     .plCard()
                     
                     // Items
@@ -858,6 +937,7 @@ private struct EditReceiptCostsSheet: View {
                         Button("Cancel", role: .cancel) { customCategoryName = "" }
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading) // as wide as the rows below
                 .plCard()
 
                 // Existing costs

@@ -32,7 +32,7 @@ struct AccountSetupView: View {
 
     @State private var username: String = ""
     @State private var password: String = ""
-    @FocusState private var focusedField: Field?
+    @State private var focusedField: Field? // drives AuthField's UIKit fields
     enum Field { case username, password }
 
     private var isUsernameStep: Bool {

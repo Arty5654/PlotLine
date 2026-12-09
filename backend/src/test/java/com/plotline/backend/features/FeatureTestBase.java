@@ -102,7 +102,11 @@ abstract class FeatureTestBase {
 
     /** Signs up a new password account (terms accepted, phone verified) with a unique name. */
     protected User newUser() throws Exception {
-        String name = "t" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+        return newUser("t" + UUID.randomUUID().toString().replace("-", "").substring(0, 12));
+    }
+
+    /** a user signed up with this exact name (mixed case, to check names show as typed) */
+    protected User newUser(String name) throws Exception {
         JsonNode response = call(withKey(post("/auth/signup")).contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsString(Map.of(
                         "username", name, "email", name + "@example.com", "phone", "5555550123",

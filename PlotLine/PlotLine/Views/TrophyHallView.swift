@@ -109,13 +109,5 @@ struct TrophyHallView: View {
         }
     }
     
-    func trophyColor(for level: Int) -> Color {
-        switch level {
-            case 1: return Color(red: 205/255, green: 127/255, blue: 50/255)
-            case 2: return .gray
-            case 3: return .yellow
-            case 4: return .mint
-            default: return .primary
-        }
-    }
+    func trophyColor(for level: Int) -> Color { TrophyDetailPopup.color(for: level) }
 }

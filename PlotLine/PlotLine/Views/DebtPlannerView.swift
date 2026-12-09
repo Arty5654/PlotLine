@@ -12,6 +12,7 @@ import SwiftUI
 struct DebtPlannerView: View {
     @ObservedObject var model: PlanViewModel
     @State private var editingDebt: Debt?
+    @State private var debtToDelete: Debt?
     @State private var extra: Double = 0
 
     private var debts: [Debt] { model.debtsNow }
@@ -63,10 +64,16 @@ struct DebtPlannerView: View {
                             }
                         }
                     }
-                }
-                .onDelete { offsets in
-                    let ids = offsets.map { debts[$0].id }
-                    model.update { $0.debts.removeAll { ids.contains($0.id) } }
+                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                        // asks first: deleting a debt also takes its minimum out of the budget
+                        // (not role: .destructive, which slides the row away before the answer)
+                        Button {
+                            debtToDelete = debt
+                        } label: {
+                            Label("Delete", systemImage: "trash")
+                        }
+                        .tint(.red)
+                    }
                 }
                 Button {
                     editingDebt = Debt(name: "", balance: 0, apr: 0, minPayment: 0)
@@ -105,10 +112,17 @@ struct DebtPlannerView: View {
                 }
 
                 Section("When you'll be debt-free") {
-                    ForEach(DebtStrategy.allCases) { strategy in
-                        strategyRow(strategy)
+                    // one debt (or the same order either way): the methods would show the same thing twice
+                    if DebtPayoff.methodsAgree(debts, extra: model.plan.extraDebtPayment) {
+                        singlePlanRow
+                    } else {
+                        ForEach(DebtStrategy.allCases) { strategy in
+                            strategyRow(strategy)
+                        }
                     }
-                    minimumsOnlyRow
+                    if !DebtPayoff.minimumsOnlyMatches(debts, extra: model.plan.extraDebtPayment) {
+                        minimumsOnlyRow
+                    }
                 }
             }
         }
@@ -129,6 +143,15 @@ struct DebtPlannerView: View {
                        },
                        onDelete: { id in model.update { $0.debts.removeAll { $0.id == id } } })
         }
+        .confirmationDialog("Delete \"\(debtToDelete?.name ?? "")\"?",
+                            isPresented: Binding(get: { debtToDelete != nil }, set: { if !$0 { debtToDelete = nil } }),
+                            titleVisibility: .visible, presenting: debtToDelete) { debt in
+            Button("Delete Debt", role: .destructive) {
+                model.update { $0.debts.removeAll { $0.id == debt.id } }
+            }
+        } message: { debt in
+            Text(DebtEditor.deleteMessage(debt))
+        }
     }
 
     private func strategyRow(_ strategy: DebtStrategy) -> some View {
@@ -147,7 +170,7 @@ struct DebtPlannerView: View {
                 }
                 Spacer()
                 if let date = result.payoffDate() {
-                    Text(date.formatted(.dateTime.month(.abbreviated).year())).font(.subheadline.weight(.semibold))
+                    Text(DebtPayoff.monthLabel(date)).font(.subheadline.weight(.semibold))
                 } else {
                     Text("Never").font(.subheadline.weight(.semibold)).foregroundColor(PLColor.danger)
                 }
@@ -163,6 +186,37 @@ struct DebtPlannerView: View {
         .padding(.vertical, 4)
     }
 
+    /// Avalanche and Snowball end the same way: one row, and why
+    private var singlePlanRow: some View {
+        let extra = model.plan.extraDebtPayment
+        let result = DebtPayoff.simulate(debts, extra: extra, strategy: .avalanche)
+        let names = Dictionary(uniqueKeysWithValues: debts.map { ($0.id, $0.name) })
+        var note = debts.count == 1 ? "With one debt, Avalanche and Snowball work the same way."
+                                    : "Avalanche and Snowball pay these off in the same order."
+        if extra <= 0 { note += " Add an extra amount above to finish sooner." }
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text("Your plan").font(.headline)
+                Spacer()
+                if let date = result.payoffDate() {
+                    Text(DebtPayoff.monthLabel(date)).font(.subheadline.weight(.semibold))
+                } else {
+                    Text("Never").font(.subheadline.weight(.semibold)).foregroundColor(PLColor.danger)
+                }
+            }
+            if let months = result.months {
+                Text("\(months) month\(months == 1 ? "" : "s") · \(result.totalInterest.dollars()) interest")
+                    .font(.caption.monospacedDigit())
+                if debts.count > 1 {
+                    Text("Order: " + result.order.compactMap { names[$0.id] }.joined(separator: " → "))
+                        .font(.caption).foregroundColor(PLColor.textSecondary)
+                }
+            }
+            Text(note).font(.caption).foregroundColor(PLColor.textSecondary)
+        }
+        .padding(.vertical, 4)
+    }
+
     private var minimumsOnlyRow: some View {
         let result = DebtPayoff.simulate(debts, extra: 0, strategy: .avalanche, rollover: false)
         let best = DebtPayoff.simulate(debts, extra: model.plan.extraDebtPayment, strategy: .avalanche)
@@ -171,7 +225,7 @@ struct DebtPlannerView: View {
                 Text("Minimums only").font(.subheadline)
                 Spacer()
                 if let date = result.payoffDate() {
-                    Text(date.formatted(.dateTime.month(.abbreviated).year())).font(.subheadline)
+                    Text(DebtPayoff.monthLabel(date)).font(.subheadline)
                 } else {
                     Text("Never").font(.subheadline).foregroundColor(PLColor.danger)
                 }
@@ -192,6 +246,14 @@ struct DebtEditor: View {
     let onSave: (Debt) -> Void
     let onDelete: (String) -> Void
     @Environment(\.dismiss) private var dismiss
+    @State private var confirmDelete = false
+
+    /// what deleting a debt does, said before it's done
+    static func deleteMessage(_ debt: Debt) -> String {
+        // a debt whose payments haven't started isn't in the budget yet
+        debt.startsLater() ? "This can't be undone."
+            : "Its \(debt.minPayment.dollars()) monthly minimum comes out of your budget too. This can't be undone."
+    }
 
     var body: some View {
         NavigationStack {
@@ -233,8 +295,13 @@ struct DebtEditor: View {
                     }
                 }
                 if !isNew {
-                    Section { Button("Delete Debt", role: .destructive) { onDelete(debt.id); dismiss() } }
+                    Section { Button("Delete Debt", role: .destructive) { confirmDelete = true } }
                 }
+            }
+            .confirmationDialog("Delete \"\(debt.name)\"?", isPresented: $confirmDelete, titleVisibility: .visible) {
+                Button("Delete Debt", role: .destructive) { onDelete(debt.id); dismiss() }
+            } message: {
+                Text(Self.deleteMessage(debt))
             }
             .navigationTitle(isNew ? "Add a Debt" : "Edit Debt")
             .navigationBarTitleDisplayMode(.inline)

@@ -271,8 +271,10 @@ final class PlanViewModel: ObservableObject {
 }
 
 extension Double {
-    /// "$1,234" (whole dollars) or "$12.50"
+    /// "$1,234" (whole dollars) or "$12.50". Anything that rounds to nothing is "$0" ("$0.00"),
+    /// never "-$0": -0.0 and a few cents short both print with a minus sign otherwise.
     func dollars(cents: Bool = false) -> String {
-        formatted(.currency(code: "USD").precision(.fractionLength(cents ? 2 : 0)))
+        let roundsToZero = cents ? abs(self) < 0.005 : abs(self) <= 0.5
+        return (roundsToZero ? 0 : self).formatted(.currency(code: "USD").precision(.fractionLength(cents ? 2 : 0)))
     }
 }

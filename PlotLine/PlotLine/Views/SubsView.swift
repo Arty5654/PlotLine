@@ -13,6 +13,8 @@ struct SubsView: View {
 
     @State private var subscriptions: [SubscriptionItem] = []
     @State private var subscriptionsLoaded = false
+    /// the last load failed: say so instead of "No subscriptions yet."
+    @State private var subscriptionsFailed = false
     @State private var newName: String = ""
     @State private var newCost: String = ""
     @State private var newDueDate: Date = Date()
@@ -39,16 +41,32 @@ struct SubsView: View {
         subscriptions.filter { !$0.isPaused }.compactMap { Double($0.cost) }.reduce(0, +)
     }
 
-    /// a removed subscription: offer to lower the fixed Subscriptions cost by what it cost
-    @State private var removedCost: (name: String, cost: Double)?
+    /// a removed subscription: offer to lower the budget's Subscriptions line by `cut` (see budgetCut)
+    @State private var removedCost: (name: String, cost: Double, cut: Double)?
+
+    /// How much the budget's Subscriptions line can come down after a subscription is removed, or nil when
+    /// lowering doesn't apply. It only comes down to what the subscriptions still tracked cost, never below,
+    /// so a line that was already at or under them isn't offered at all.
+    static func budgetCut(budgeted: Double?, removedCost: Double, stillTracked: Double) -> Double? {
+        guard let budgeted, budgeted > 0, removedCost > 0 else { return nil }
+        let room = budgeted - max(0, stillTracked)
+        guard room >= 0.01 else { return nil }
+        return min(removedCost, room)
+    }
 
     /// the budget's Subscriptions line (what they plan to pay); nil until it's loaded
     @State private var budgetedSubscriptions: Double?
 
     /// tracked subscriptions cost more than the budget plans for
     private var isOverInputtedCost: Bool {
-        guard let budgeted = budgetedSubscriptions else { return false }
-        return totalSubscriptionsCost > budgeted + 0.005
+        Self.isOverBudget(tracked: totalSubscriptionsCost, budgeted: budgetedSubscriptions)
+    }
+
+    /// over by $1 or more: budget lines are whole dollars and subscriptions have cents ($27.48 against a
+    /// $27 line isn't over), the same leeway as Monthly Budget's "Over budget"
+    static func isOverBudget(tracked: Double, budgeted: Double?) -> Bool {
+        guard let budgeted else { return false }
+        return tracked - budgeted >= 1 - 0.005
     }
 
     var body: some View {
@@ -114,12 +132,19 @@ struct SubsView: View {
         }
         .alert("Lower Your Budget?", isPresented: Binding(get: { removedCost != nil }, set: { if !$0 { removedCost = nil } })) {
             if let removed = removedCost {
-                Button("Lower by $\(String(format: "%.2f", removed.cost))") { lowerInputtedCost(by: removed.cost) }
+                Button("Lower by $\(String(format: "%.2f", removed.cut))") { lowerInputtedCost(by: removed.cut) }
             }
             Button("Keep It", role: .cancel) {}
         } message: {
             if let removed = removedCost {
-                Text("Your budget's Subscriptions line is $\(String(format: "%.2f", budgetedSubscriptions ?? 0)). Lower it by \(removed.name)'s $\(String(format: "%.2f", removed.cost)) to $\(String(format: "%.2f", max(0, (budgetedSubscriptions ?? 0) - removed.cost)))?")
+                let line = budgetedSubscriptions ?? 0
+                let lowered = String(format: "%.2f", max(0, line - removed.cut))
+                if removed.cut < removed.cost - 0.005 {
+                    // part of what it cost was never in the line: stop at what's still tracked
+                    Text("Your budget's Subscriptions line is $\(String(format: "%.2f", line)). Your other subscriptions add up to $\(lowered), so lower it by $\(String(format: "%.2f", removed.cut)) to $\(lowered)?")
+                } else {
+                    Text("Your budget's Subscriptions line is $\(String(format: "%.2f", line)). Lower it by \(removed.name)'s $\(String(format: "%.2f", removed.cost)) to $\(lowered)?")
+                }
             }
         }
         .alert("Recurring Charges Detected", isPresented: $showNewRecurringAlert) {
@@ -313,7 +338,9 @@ struct SubsView: View {
             Text("Your Subscriptions")
                 .font(.headline)
 
-            if subscriptions.isEmpty {
+            if subscriptions.isEmpty && subscriptionsFailed {
+                LoadFailedView(what: "your subscriptions", retry: fetchSubscriptions)
+            } else if subscriptions.isEmpty {
                 Text("No subscriptions yet.")
                     .foregroundColor(.secondary)
                     .frame(maxWidth: .infinity, alignment: .center)
@@ -336,7 +363,7 @@ struct SubsView: View {
                                         .font(.footnote)
                                         .foregroundColor(PLColor.warning)
                                 } else {
-                                    Text("Due: \(sub.dueDate.formatted(date: .abbreviated, time: .omitted))")
+                                    Text("Due: \(sub.nextDueDate.formatted(date: .abbreviated, time: .omitted))") // rolls forward each month
                                         .font(.footnote)
                                         .foregroundColor(.secondary)
                                 }
@@ -382,10 +409,7 @@ struct SubsView: View {
     }
 
     private func addFromPrompt(_ prompt: RecurringChargePromptModel) {
-        // Calculate due date based on day of month
-        var components = Calendar.current.dateComponents([.year, .month], from: Date())
-        components.day = prompt.dayOfMonth
-        let dueDate = Calendar.current.date(from: components) ?? Date()
+        let dueDate = SubscriptionItem.nextDue(onDay: prompt.dayOfMonth)
 
         let costString = String(format: "%.2f", prompt.averageAmount)
 
@@ -414,9 +438,11 @@ struct SubsView: View {
         removeCalendarEvent(for: sub)
         removeNotification(for: sub)
         saveSubscriptions()
-        // one question: the fixed Subscriptions cost can come down by what it cost (a paused one already did)
-        if !sub.isPaused, let cost = Double(sub.cost), cost > 0, (budgetedSubscriptions ?? 0) > 0 {
-            removedCost = (sub.name, cost)
+        // one question: the Subscriptions line can come down by what it cost (a paused one already did),
+        // but only when the line is above what the remaining subscriptions cost
+        if !sub.isPaused, let cost = Double(sub.cost),
+           let cut = Self.budgetCut(budgeted: budgetedSubscriptions, removedCost: cost, stillTracked: totalSubscriptionsCost) {
+            removedCost = (sub.name, cost, cut)
         }
     }
 
@@ -434,17 +460,22 @@ struct SubsView: View {
         BackendConfig.addApiKey(to: &request)
         request.httpMethod = "GET"
         URLSession.shared.dataTask(with: request) { data, response, error in
-            if AppBanner.reportIfFailed("load your subscriptions", data, response, error, retry: { fetchSubscriptions() }) { return }
+            if AppBanner.reportIfFailed("load your subscriptions", data, response, error, retry: { fetchSubscriptions() }) {
+                if !AppBanner.isCancellation(error) { DispatchQueue.main.async { self.subscriptionsFailed = true } }
+                return
+            }
             guard let data = data else { return }
             // the server answers {} when there are none yet
             if (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?.isEmpty == true {
                 DispatchQueue.main.async {
                     self.subscriptionsLoaded = true
+                    self.subscriptionsFailed = false
                     self.mergeFromCalendar()
                 }
                 return
             }
             guard let decoded = try? JSONDecoder().decode(SubscriptionMapResponse.self, from: data) else {
+                DispatchQueue.main.async { self.subscriptionsFailed = true }
                 AppBanner.report("load your subscriptions", URLError(.cannotParseResponse), retry: { fetchSubscriptions() })
                 return
             }
@@ -455,6 +486,7 @@ struct SubsView: View {
             DispatchQueue.main.async {
                 self.subscriptions = list
                 self.subscriptionsLoaded = true
+                self.subscriptionsFailed = false
                 for sub in list {
                     self.ensureCalendarEvent(for: sub)
                     self.scheduleMonthlyReminder(for: sub)

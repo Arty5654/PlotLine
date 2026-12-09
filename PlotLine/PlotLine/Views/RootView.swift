@@ -18,7 +18,10 @@ struct RootView: View {
     @ObservedObject private var membership = MembershipManager.shared
     
     var body: some View {
-        if session.isLoggedIn && session.needsTermsAcceptance {
+        if session.restoringSession {
+            RestoringSessionView()
+                .environmentObject(session)
+        } else if session.isLoggedIn && session.needsTermsAcceptance {
             // agree to the current Terms first (Apple/Google sign-ups, existing users, updated terms)
             TermsAcceptanceView()
                 .environmentObject(session)
@@ -53,6 +56,38 @@ struct RootView: View {
         }
         
         
+    }
+}
+
+/// After the app is deleted and reinstalled: the login is still saved, the username isn't.
+/// Waits for the server to say whose login it is, so no screen loads for nobody.
+struct RestoringSessionView: View {
+    @EnvironmentObject var session: AuthViewModel
+
+    var body: some View {
+        VStack(spacing: 16) {
+            if session.restoreFailed {
+                Image(systemName: "wifi.exclamationmark")
+                    .font(.largeTitle)
+                    .foregroundColor(PLColor.textSecondary)
+                Text("Couldn't reach PlotLine")
+                    .font(.headline)
+                Text("Check your connection and try again.")
+                    .font(.subheadline)
+                    .foregroundColor(PLColor.textSecondary)
+                Button("Try Again") { session.refreshSession() }
+                    .buttonStyle(.borderedProminent)
+                Button("Sign In Instead") { session.signOut() }
+                    .font(.subheadline)
+            } else {
+                ProgressView()
+                Text("Signing you in…")
+                    .font(.subheadline)
+                    .foregroundColor(PLColor.textSecondary)
+            }
+        }
+        .padding()
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 

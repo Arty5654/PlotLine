@@ -93,6 +93,49 @@ struct OutlineButton: ButtonStyle {
     }
 }
 
+/// In place of an empty state ("No goals yet") when the list didn't load: saying there's nothing
+/// would be wrong, and the error banner with its Try Again may already be gone.
+struct LoadFailedView: View {
+    /// finishes "Couldn't load …", e.g. "your goals"
+    let what: String
+    let retry: () -> Void
+    /// a failed retry reports to the banner again, which ends the spinner
+    @ObservedObject private var banner = AppBanner.shared
+    @State private var retrying = false
+
+    var body: some View {
+        VStack(spacing: 6) {
+            Image(systemName: "wifi.exclamationmark")
+                .font(.title2)
+                .foregroundColor(PLColor.textSecondary)
+            Text("Couldn't load \(what)")
+                .font(.headline)
+                .multilineTextAlignment(.center)
+            Text("Check your connection and try again.")
+                .font(.subheadline)
+                .foregroundColor(PLColor.textSecondary)
+                .multilineTextAlignment(.center)
+            if retrying {
+                // on a slow connection the answer can take a while; show the tap did something
+                ProgressView()
+                    .padding(.top, 2)
+            } else {
+                Button("Try Again") {
+                    retrying = true
+                    retry()
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundColor(PLColor.tint)
+                .buttonStyle(.borderless) // in a List, only the button is tappable, not the whole row
+                .padding(.top, 2)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, PLSpacing.md)
+        .onChange(of: banner.reportCount) { _, _ in retrying = false }
+    }
+}
+
 /// A small gray caption above a card or group ("PROFILE", "ACCOUNT").
 struct PLSectionHeader: View {
     let title: String
@@ -151,9 +194,10 @@ struct PLFieldRow: View {
         HStack(spacing: 12) {
             Text(label)
                 .foregroundColor(PLColor.textPrimary)
+            // what's typed in black; only the empty placeholder is gray (gray values looked unfilled)
             TextField(placeholder, text: $text)
                 .multilineTextAlignment(.trailing)
-                .foregroundColor(PLColor.textSecondary)
+                .foregroundColor(PLColor.textPrimary)
         }
         .padding(.vertical, 6)
     }

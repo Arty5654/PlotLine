@@ -15,7 +15,8 @@ struct PhoneVerificationView: View {
     @State private var codeInput = ""
     @State private var isOptedIn = false
 
-    @FocusState private var focusedField: Field?
+    @State private var focusedField: Field? // drives AuthField's UIKit fields
+    @FocusState private var codeFocused: Bool
     enum Field { case phone, code }
 
     private var phoneValid: Bool { rawPhone.count == 10 }
@@ -60,7 +61,7 @@ struct PhoneVerificationView: View {
         VStack(spacing: 14) {
             AuthField(icon: "phone", placeholder: "Phone number", text: phoneBinding,
                       focus: $focusedField, field: .phone,
-                      contentType: .telephoneNumber, keyboard: .numberPad,
+                      contentType: .telephoneNumber, keyboard: .numberPad, submitLabel: .done,
                       isInvalid: !rawPhone.isEmpty && !phoneValid)
 
             Button {
@@ -105,12 +106,12 @@ struct PhoneVerificationView: View {
                 .multilineTextAlignment(.center)
                 .font(.system(size: 32, weight: .bold, design: .rounded).monospacedDigit())
                 .tracking(8)
-                .focused($focusedField, equals: .code)
+                .focused($codeFocused)
                 .frame(height: 64)
                 .background(AuthStyle.field)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
                 .overlay(RoundedRectangle(cornerRadius: 10)
-                    .stroke(focusedField == .code ? AuthStyle.accent : AuthStyle.cardBorder, lineWidth: 1.5))
+                    .stroke(codeFocused ? AuthStyle.accent : AuthStyle.cardBorder, lineWidth: 1.5))
                 .accessibilityLabel("Verification code")
 
             if let error = session.verificationErrorMessage, !error.isEmpty {
@@ -120,7 +121,7 @@ struct PhoneVerificationView: View {
             AuthPrimaryButton(title: "Verify",
                               isLoading: session.phoneStepInFlight,
                               isEnabled: codeInput.count >= 4) {
-                focusedField = nil
+                codeFocused = false
                 session.verifyCode(phone: rawPhone, code: codeInput, username: username)
             }
 
@@ -142,7 +143,7 @@ struct PhoneVerificationView: View {
         }
         .authCard()
         .transition(.opacity)
-        .onAppear { focusedField = .code }
+        .onAppear { codeFocused = true }
     }
 
     private var phoneBinding: Binding<String> {
