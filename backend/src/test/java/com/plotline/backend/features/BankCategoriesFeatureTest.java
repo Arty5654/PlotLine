@@ -113,7 +113,7 @@ class BankCategoriesFeatureTest extends FeatureTestBase {
         ok(postJson(me, "/api/llm/budget/save", Map.of("username", me.name(), "budget", Map.of("Rent", 1000, "Groceries", 400),
                 "answers", Map.of("monthlyNet", 4000))));
         JsonNode weekly = bytes("users/" + me.name().toLowerCase() + "/weekly-budget-edited.json");
-        assertThat(weekly.get("budget").get("Rent").asDouble()).isEqualTo(250.0);
+        assertThat(weekly.get("budget").get("Rent").asDouble()).isCloseTo(230.77, org.assertj.core.data.Offset.offset(0.01)); // × 12 ÷ 52
         assertThat(weekly.get("type").asText()).isEqualTo("weekly");
     }
 

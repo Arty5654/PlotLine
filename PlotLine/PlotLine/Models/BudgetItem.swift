@@ -11,6 +11,13 @@ struct BudgetItem: Identifiable, Codable {
     var id = UUID()
     let category: String
     var amount: String
+
+    /// a saved amount as typed text: 1650.0 → "1650", 12.5 → "12.50" (not "1650.0")
+    nonisolated static func text(_ value: Double) -> String {
+        let cents = (value * 100).rounded()
+        return cents.truncatingRemainder(dividingBy: 100) == 0
+            ? String(Int(cents / 100)) : String(format: "%.2f", cents / 100)
+    }
 }
 
 struct WeeklyMonthlyCostResponse: Codable {

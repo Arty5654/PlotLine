@@ -55,6 +55,19 @@ class ProfilePhotoStoreTest {
     }
 
     @Test
+    void removingTakesThePictureOffBothBuckets() {
+        oldPublicPicture();
+        store.save("amy", JPEG);
+        oldPublicPicture(); // a stray old copy too
+
+        store.remove("amy");
+
+        assertThat(s3.contains(PHOTOS, key)).isFalse();
+        assertThat(s3.contains(DATA, key)).isFalse();
+        assertThat(store.url("amy")).doesNotContain("?v="); // and an old copy doesn't come back
+    }
+
+    @Test
     void deletingRemovesBothCopies() {
         oldPublicPicture();
         s3.putObject(PutObjectRequest.builder().bucket(PHOTOS).key(key).build(), RequestBody.fromBytes(JPEG));

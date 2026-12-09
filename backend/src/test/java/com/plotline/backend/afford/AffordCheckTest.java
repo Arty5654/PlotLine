@@ -64,7 +64,20 @@ class AffordCheckTest {
     void fitsIfYouSkip() {
         Result r = AffordCheck.check(buy(450), context());
         assertThat(r.verdict()).isEqualTo("fitsIfYouSkip");
-        assertThat(r.detail()).contains("$150 comes from not spending the rest of this month's Eating Out");
+        // the skipped spending first, then this month's money (not "cover $300. The other $150…")
+        // $150 of Eating Out's $200 left: not "the rest of" it
+        assertThat(r.detail()).isEqualTo("It comes from not spending $150 of this month's Eating Out, "
+                + "plus $300 from your savings and money your budget doesn't assign yet.");
+        Result all = AffordCheck.check(buy(550), context());
+        assertThat(all.detail()).startsWith("It comes from not spending the rest of this month's Eating Out and $50 of Entertainment,");
+        // three lines: one "this month's" for the lot, not one per line
+        Map<String, Double> b = budget();
+        b.put("Hobbies", 50.0);
+        Result three = AffordCheck.check(buy(570), context(b, Map.of("Eating Out", 100.0), List.of(), 0));
+        assertThat(three.verdict()).isEqualTo("fitsIfYouSkip");
+        assertThat(three.detail()).startsWith("It comes from not spending the rest of this month's Eating Out and Entertainment, "
+                + "and $20 of Hobbies, plus $250 from");
+        assertThat(AffordCheck.listOf(List.of("A", "B", "C"))).isEqualTo("A, B and C");
         // groceries, rent and subscriptions are never "skipped"
         assertThat(r.sources()).noneMatch(s -> s.label().contains("Groceries") || s.label().contains("Rent"));
     }
@@ -113,6 +126,22 @@ class AffordCheckTest {
     }
 
     @Test
+    @DisplayName("A Subscriptions line within a dollar of a subscription covers pausing it ($27 line, $27.48 Spotify); further short doesn't")
+    void subscriptionWithinADollar() {
+        Purchase big = new Purchase("Bike", 3000, LocalDate.of(2026, 12, 1), "cash", 0, false);
+        java.util.function.Function<Double, Cut> spotify = line -> {
+            Map<String, Double> b = budget();
+            b.put("Subscriptions", line);
+            Context c = new Context(b, Map.of(), Set.of("rent", "subscriptions", "roth ira", "savings"), 3000, List.of(), 0, 6000,
+                    24, "Visa", List.of(new Subscription("Spotify", 27.48)), TODAY);
+            return AffordCheck.check(big, c).cutPlan().cuts().stream().filter(x -> "subscription".equals(x.kind())).findFirst().orElseThrow();
+        };
+        assertThat(spotify.apply(27.0).applies()).isTrue();
+        assertThat(spotify.apply(27.0).line()).isEqualTo("Subscriptions");
+        assertThat(spotify.apply(25.0).applies()).isFalse();
+    }
+
+    @Test
     @DisplayName("Goal money delays the goal; then only the emergency fund (a warning, never a suggestion)")
     void goalsThenEmergency() {
         List<Goal> goals = List.of(new Goal("g1", "Trip", 3000, 800, LocalDate.of(2027, 6, 1), false));
@@ -125,6 +154,9 @@ class AffordCheckTest {
         Result skipFirst = AffordCheck.check(buy(1000), context(budget(), Map.of("Eating Out", 100.0, "Entertainment", 100.0), goals, 2000));
         assertThat(skipFirst.sources()).extracting(AffordCheck.Source::kind).containsExactly("unassigned", "savings", "wants", "goal");
         assertThat(skipFirst.sources().get(3).amount()).isEqualTo(500);
+        // "this month's" once, not "This month's money and skipping this month's fun spending"
+        assertThat(skipFirst.detail()).isEqualTo(
+                "This month's money and skipping some fun spending cover $500; the rest would come out of what you've saved for a goal.");
 
         Result e = AffordCheck.check(buy(2500), context(budget(), Map.of("Eating Out", 300.0, "Entertainment", 100.0), goals, 2000));
         assertThat(e.verdict()).isEqualTo("emergencyOnly");
@@ -155,9 +187,10 @@ class AffordCheckTest {
     @Test
     @DisplayName("Months are counted as the Plan tab counts a goal's date, so a Save-for-it goal isn't shown as short")
     void monthsMatchThePlanTab() {
-        // Nov 24 → Feb 24 is 2 whole months from "now" (with the time of day) in the Plan tab
-        assertThat(AffordCheck.monthsTo(LocalDate.of(2026, 11, 24), LocalDate.of(2027, 2, 24))).isEqualTo(2);
-        assertThat(AffordCheck.monthsTo(LocalDate.of(2026, 11, 24), LocalDate.of(2027, 2, 25))).isEqualTo(3);
+        // Nov 24 → Feb 24 is November, December and January: 3 (the Plan tab counts to the end of the date's day)
+        assertThat(AffordCheck.monthsTo(LocalDate.of(2026, 11, 24), LocalDate.of(2027, 2, 24))).isEqualTo(3);
+        assertThat(AffordCheck.monthsTo(LocalDate.of(2026, 11, 24), LocalDate.of(2027, 2, 23))).isEqualTo(2);
+        assertThat(AffordCheck.monthsTo(LocalDate.of(2026, 12, 8), LocalDate.of(2027, 3, 8))).isEqualTo(3);
         assertThat(AffordCheck.monthsTo(LocalDate.of(2026, 11, 24), LocalDate.of(2026, 11, 30))).isEqualTo(1);
         // 4 months from Nov 24: the end of March
         assertThat(AffordCheck.goalDate(LocalDate.of(2026, 11, 24), 4)).isEqualTo(LocalDate.of(2027, 3, 31));
@@ -183,7 +216,7 @@ class AffordCheckTest {
 
         // $100 a month isn't assigned: $150 takes $50 of the $200 Savings
         Result car = AffordCheck.check(new Purchase("Car", 250, null, "cash", 0, false, 150), context());
-        assertThat(car.warnings().get(0)).contains("Keeping Car costs about $150 a month").contains("come out of your Savings")
+        assertThat(car.warnings().get(0)).contains("Keeping Car costs about $150 a month").contains("come out of your savings")
                 .contains("$150 a month left to save instead of $300");
         Result pricey = AffordCheck.check(new Purchase("Car", 250, null, "cash", 0, false, 400), context());
         assertThat(pricey.warnings().get(0)).contains("doesn't have room").contains("lasting cuts");
@@ -204,5 +237,70 @@ class AffordCheckTest {
         assertThat(car.detail()).contains("lasting");
 
         assertThat(AffordCheck.check(buy(10), context(Map.of(), Map.of(), List.of(), 0)).verdict()).isEqualTo("noBudget");
+    }
+
+    // ---------- demo 2026-12-08 ----------
+
+    /** the demo's budget: $1 a month unassigned, no Savings line, fun money in three lines */
+    private Context tight() {
+        Map<String, Double> b = new LinkedHashMap<>();
+        b.put("Rent", 1500.0);
+        b.put("Groceries", 300.0);
+        b.put("Entertainment", 233.0);
+        b.put("Eating Out", 144.0);
+        b.put("Miscellaneous", 72.0);
+        b.put("Savings - Japan", 150.0);
+        return new Context(b, Map.of(), Set.of("rent"), 2400, List.of(), 0, 0, 0, null, List.of(), LocalDate.of(2026, 12, 8));
+    }
+
+    @Test
+    @DisplayName("By a date three months out: a small trim over those months, not this month's fun money")
+    void byDateSpreadsInsteadOfSkipping() {
+        Result r = AffordCheck.check(new Purchase("Desk chair", 240, LocalDate.of(2027, 3, 8), "cash", 0, false), tight());
+        assertThat(r.verdict()).isEqualTo("fitsByDate");
+        assertThat(r.headline()).isEqualTo("Yes, by March 2027, with a small trim");
+        assertThat(r.cutPlan().months()).isEqualTo(3);
+        // $240 / 3 = $80, less the $1 a month set aside: $79, trimmed in $5 steps
+        assertThat(r.cutPlan().monthlyNeeded()).isEqualTo(79);
+        assertThat(r.cutPlan().cuts()).filteredOn(Cut::suggested).extracting(Cut::label)
+                .containsExactly("Entertainment: $233 → $153 a month");
+        assertThat(r.sources()).noneMatch(s -> s.label().startsWith("Skip"));
+        // with no date it's still "skip some fun spending this month"
+        assertThat(AffordCheck.check(new Purchase("Desk chair", 240, null, "cash", 0, false), tight()).verdict()).isEqualTo("fitsIfYouSkip");
+    }
+
+    @Test
+    @DisplayName("A suggested trim is only as big as the gap: $2 short is a $5 trim, not $80")
+    void trimSizedToTheGap() {
+        Result r = AffordCheck.check(new Purchase("Phone case", 8, null, "cash", 0, false), tight());
+        assertThat(r.verdict()).isEqualTo("fitsIfYouSkip");
+        assertThat(r.detail()).startsWith("It comes from not spending $7 of this month's Entertainment");
+        List<Cut> suggested = r.cutPlan().cuts().stream().filter(Cut::suggested).toList();
+        assertThat(suggested).extracting(Cut::amount).containsExactly(5.0);
+        assertThat(suggested.get(0).label()).isEqualTo("Entertainment: $233 → $228 a month");
+        // the ones not suggested keep their full trim to pick from
+        assertThat(r.cutPlan().cuts()).filteredOn(c -> c.line().equals("Eating Out")).extracting(Cut::amount).containsExactly(50.0);
+    }
+
+    @Test
+    @DisplayName("Years away: no \"December 2526\", just more than 5 years")
+    void yearsAwayIsCapped() {
+        Result r = AffordCheck.check(new Purchase("Home gym", 6000, null, "cash", 0, false), tight());
+        assertThat(r.verdict()).isEqualTo("notYet");
+        assertThat(r.headline()).isEqualTo("Not yet");
+        assertThat(r.readyBy()).isNull();
+        assertThat(r.detail()).contains("more than 5 years");
+        assertThat(AffordCheck.readyMonth(LocalDate.of(2026, 12, 8), 6000, 100)).isEqualTo("2031-12");   // 60 months: still shown
+        assertThat(AffordCheck.readyMonth(LocalDate.of(2026, 12, 8), 6000, 99)).isNull();
+    }
+
+    @Test
+    @DisplayName("On a card, when it fits this month: pay the bill in full, no interest figure for a slower plan")
+    void cardWhenItFitsNow() {
+        Result r = AffordCheck.check(new Purchase("Bike repair", 450, null, "card-balance", 24, false), tight());
+        assertThat(r.verdict()).isEqualTo("fitsIfYouSkip");
+        assertThat(r.interest()).isEqualTo(0.0);
+        assertThat(r.warnings()).anyMatch(w -> w.startsWith("It fits this month, so pay the card bill in full"));
+        assertThat(r.warnings()).noneMatch(w -> w.contains("adds about"));
     }
 }

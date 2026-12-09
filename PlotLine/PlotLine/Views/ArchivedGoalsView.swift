@@ -6,7 +6,9 @@ struct ArchivedGoalsView: View {
     @Environment(\.colorScheme) var colorScheme
 
     var unarchiveGoal: (LongTermGoal) -> Void
+    var deleteGoal: (LongTermGoal) -> Void
     @State private var sharing: LongTermGoal?
+    @State private var confirmDelete: LongTermGoal?
 
     private var username: String {
         UserDefaults.standard.string(forKey: "loggedInUsername") ?? "Guest"
@@ -50,7 +52,12 @@ struct ArchivedGoalsView: View {
                                             Button {
                                                 sharing = goal
                                             } label: {
-                                                Label("Share to Friends", systemImage: "person.3.fill")
+                                                Label("Share to Friends", systemImage: "person.2.fill")
+                                            }
+                                            Button(role: .destructive) {
+                                                confirmDelete = goal
+                                            } label: {
+                                                Label("Delete", systemImage: "trash")
                                             }
                                         } label: {
                                             Image(systemName: "ellipsis.circle")
@@ -93,7 +100,17 @@ struct ArchivedGoalsView: View {
         .sheet(item: $sharing) { goal in
             ShareGoalSheet(goal: .longTerm(goal), username: username)
         }
+        .confirmationDialog("Delete \"\(confirmDelete?.title ?? "")\"?",
+                            isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } }),
+                            titleVisibility: .visible, presenting: confirmDelete) { goal in
+            Button("Delete Goal", role: .destructive) { deleteGoal(goal) }
+        } message: { _ in
+            Text("This can't be undone.")
+        }
         .onAppear { fetchArchivedGoals() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+            fetchArchivedGoals()
+        }
     }
 
     // MARK: - Logic (unchanged)

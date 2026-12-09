@@ -75,14 +75,33 @@ class PushFeatureTest extends FeatureTestBase {
     }
 
     @Test
+    @DisplayName("Names show as people typed them: the friend request push, the friends list and pending requests")
+    void namesAsTyped() throws Exception {
+        String tag = java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 8);
+        User sam = newUser("Sam" + tag);
+        User me = newUser("Kenny" + tag);
+        ok(json(sam, org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put("/friends/request"),
+                Map.of("senderUsername", sam.name(), "receiverUsername", me.name(), "status", "PENDING")));
+        verify(pushService).send(eq(me.name().toLowerCase()), argThat(says("Sam" + tag + " wants to be friends")));
+        assertThat(ok(getAs(me, "/friends/get-friend-requests").param("username", me.name())).get("pendingRequests").get(0).asText())
+                .isEqualTo("Sam" + tag);
+
+        ok(json(me, org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put("/friends/request"),
+                Map.of("senderUsername", sam.name(), "receiverUsername", me.name(), "status", "ACCEPTED")));
+        verify(pushService).send(eq(sam.name().toLowerCase()), argThat(says("Kenny" + tag + " accepted")));
+        assertThat(ok(getAs(me, "/friends/get-friends").param("username", me.name())).get("friends").get(0).asText())
+                .isEqualTo("Sam" + tag);
+    }
+
+    @Test
     @DisplayName("Weekly recap: Sunday 6-10 PM in the person's time zone, for the week that just ended, once per week")
     void weeklyRecap() throws Exception {
         User me = newUser();
         String user = me.name().toLowerCase();
         ok(postJson(me, "/api/push/devices", Map.of("token", "b".repeat(64), "environment", "sandbox", "timeZone", "America/New_York")));
-        // weekly budget (savings isn't spending) and spending
-        s3.putObject(b -> b.bucket("plotline-database-bucket").key("users/" + user + "/weekly-budget.json"),
-                software.amazon.awssdk.core.sync.RequestBody.fromString("{\"Groceries\": 100, \"Eating Out\": 50, \"Savings\": 200, \"Rent\": 362.5}"));
+        // monthly budget (savings isn't spending); its weekly share is × 12 ÷ 52: Groceries 90 + Eating Out 60
+        s3.putObject(b -> b.bucket("plotline-database-bucket").key("users/" + user + "/monthly-budget.json"),
+                software.amazon.awssdk.core.sync.RequestBody.fromString("{\"Groceries\": 390, \"Eating Out\": 260, \"Savings\": 800, \"Rent\": 1450}"));
         // rent is a fixed cost: not synced from the bank, so it's out of the recap's budget too
         ok(postJson(me, "/api/costs/fixed/" + me.name(), Map.of("category", "Rent", "amount", 1450)));
         // the week that just ended (Sun Oct 4 - Sat Oct 10) and the one that started Sunday morning
@@ -108,15 +127,15 @@ class PushFeatureTest extends FeatureTestBase {
         User me = newUser();
         String user = me.name().toLowerCase();
         ok(postJson(me, "/api/push/devices", Map.of("token", "c".repeat(64), "environment", "sandbox", "timeZone", "America/Los_Angeles")));
-        s3.putObject(b -> b.bucket("plotline-database-bucket").key("users/" + user + "/weekly-budget.json"),
-                software.amazon.awssdk.core.sync.RequestBody.fromString("{\"Groceries\": 100}"));
+        s3.putObject(b -> b.bucket("plotline-database-bucket").key("users/" + user + "/monthly-budget.json"),
+                software.amazon.awssdk.core.sync.RequestBody.fromString("{\"Groceries\": 260}")); // $60 a week
         s3.putObject(b -> b.bucket("plotline-database-bucket").key("users/" + user + "/costs/weekly/2026-W41.json"),
                 software.amazon.awssdk.core.sync.RequestBody.fromString("{\"totals\": {\"Groceries\": 130}}"));
 
         recaps.run(ZonedDateTime.parse("2026-10-12T10:00:00Z"));   // Monday 3 AM in Los Angeles: not at night
         org.mockito.Mockito.verify(pushService, org.mockito.Mockito.never()).send(eq(user), argThat(says("this week")));
         recaps.run(ZonedDateTime.parse("2026-10-12T16:00:00Z"));   // Monday 9 AM
-        verify(pushService).send(eq(user), argThat(says("You spent $130 this week, $30 over your $100 budget.")));
+        verify(pushService).send(eq(user), argThat(says("You spent $130 this week, $70 over your $60 budget.")));
     }
 
     @Test

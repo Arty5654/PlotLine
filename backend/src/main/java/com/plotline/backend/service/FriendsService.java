@@ -32,6 +32,15 @@ public class FriendsService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.plotline.backend.push.PushService push;
 
+    // names as people typed them, for notification text (optional, like push)
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    com.plotline.backend.social.DisplayNames names;
+
+    /** "artyneon" → "ArtyNeon" in a notification */
+    private String shown(String username) {
+        return names != null && username != null ? names.of(username) : username;
+    }
+
     private void sendPush(String username, String title, String body, String destination) {
         if (push != null) push.send(username, new com.plotline.backend.push.PushService.Message(title, body, destination));
     }
@@ -110,7 +119,7 @@ public class FriendsService {
             requestList.getPendingRequests().add(sender);
         }
         writeJson(key, requestList);
-        if (isNew) sendPush(receiver, "New friend request", sender + " wants to be friends on PlotLine.", "friends");
+        if (isNew) sendPush(receiver, "New friend request", shown(sender) + " wants to be friends on PlotLine.", "friends");
         return "Successfully sent request!";
     }
 
@@ -173,7 +182,7 @@ public class FriendsService {
         }
 
         writeJson(senderFriendsKey, senderFriendList);
-        sendPush(sender, "Friend request accepted", receiver + " accepted your friend request.", "friends");
+        sendPush(sender, "Friend request accepted", shown(receiver) + " accepted your friend request.", "friends");
     }
 
     // remove sender username from receiver's pending requests

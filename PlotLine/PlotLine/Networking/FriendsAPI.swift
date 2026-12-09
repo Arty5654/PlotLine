@@ -64,6 +64,7 @@ struct FriendsAPI {
             }
 
             let fetchedList = try JSONDecoder().decode(FriendList.self, from: data)
+            Usernames.remember(fetchedList.friends)
             return fetchedList
         } catch {
             throw error // Handle networking or decoding errors
@@ -87,6 +88,7 @@ struct FriendsAPI {
             }
 
             let fetchedList = try JSONDecoder().decode(RequestList.self, from: data)
+            Usernames.remember(fetchedList.pendingRequests)
             return fetchedList
         } catch {
             throw error // Handle networking or decoding errors
@@ -134,6 +136,7 @@ struct FriendsAPI {
 
         if let jsonArray = try JSONSerialization
             .jsonObject(with: data) as? [String] {
+            Usernames.remember(jsonArray)
             return jsonArray
         }
 

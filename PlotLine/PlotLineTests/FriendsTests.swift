@@ -124,4 +124,34 @@ struct FriendsTests {
         #expect(post.goal.title == "Run")
         #expect(post.likedBy == nil)
     }
+
+    @Test("Names show as people typed them, wherever the stored lowercase name turns up")
+    func namesAsTyped() {
+        let tag = UUID().uuidString.prefix(8).lowercased()
+        let typed = "ArtyNeon\(tag)"
+        #expect(Usernames.shown(typed.lowercased()) == typed.lowercased())   // not seen yet: as given
+        Usernames.remember([typed])
+        #expect(Usernames.shown(typed.lowercased()) == typed)
+        #expect(Usernames.shown(" \(typed.uppercased()) ") == typed)
+        // a lowercase copy (an older server) doesn't undo it; a new spelling does
+        Usernames.remember([typed.lowercased()])
+        #expect(Usernames.shown(typed.lowercased()) == typed)
+        Usernames.remember(["artyNEON\(tag)"])
+        #expect(Usernames.shown(typed.lowercased()) == "artyNEON\(tag)")
+    }
+
+    @Test("Inviting to an event: a friend already invited (saved in lowercase) isn't offered again")
+    func inviteMatchesAnyCase() {
+        #expect(Friend(username: "artyneon") == Friend(username: "ArtyNeon"))
+        #expect(![Friend(username: "artyneon")].filter { $0 != Friend(username: "ArtyNeon") }.contains(Friend(username: "ARTYNEON")))
+        #expect(Friend(username: "sam") != Friend(username: "ArtyNeon"))
+    }
+
+    @Test("Friends shows a spinner until the server answers, not \"No friends yet\"; a failed load says so")
+    func friendsPageContent() {
+        #expect(FriendsListSection.content(hasFriends: false, loaded: false, failed: false) == .loading)
+        #expect(FriendsListSection.content(hasFriends: false, loaded: true, failed: false) == .empty)
+        #expect(FriendsListSection.content(hasFriends: false, loaded: false, failed: true) == .failed)
+        #expect(FriendsListSection.content(hasFriends: true, loaded: true, failed: true) == .friends) // friends stay up
+    }
 }

@@ -226,7 +226,10 @@ private struct DayEventsList: View {
         offsets.forEach { index in
             let event = events[index]
             if event.addedBy != nil {
-                viewModel.deleteEvent(event.seriesKey) // a friend's event on this calendar
+                // a friend's event on this calendar
+                repeatChoice = RepeatChoice(verb: "Delete", destructive: true, repeating: false, eventTitle: event.title) { _ in
+                    viewModel.deleteEvent(event.seriesKey)
+                }
             } else {
                 viewModel.requestDelete(event) { repeatChoice = $0 }
             }
@@ -338,7 +341,7 @@ private struct EventRow: View {
 
     private var typeColor: Color {
         event.eventType == "rent" || event.eventType == "bill" ? .red :
-        event.eventType.hasPrefix("subscription") ? .orange :
+        event.eventType.hasPrefix("subscription") ? .yellow : // the same as the month and week views
         event.eventType.hasPrefix("weekly-goal") ? .green :
         PLColor.accent
     }
@@ -362,7 +365,7 @@ private struct EventRow: View {
                 .foregroundColor(PLColor.textSecondary)
 
             if let addedBy = event.addedBy {
-                Text("Added by \(addedBy)")
+                Text("Added by \(Usernames.shown(addedBy))")
                     .font(.caption)
                     .foregroundColor(.secondary)
             }
@@ -403,7 +406,7 @@ private struct EventRow: View {
                                 Image(systemName: rsvpIcon(rsvpStatus))
                                     .foregroundColor(rsvpColor(rsvpStatus))
                                     .font(.caption)
-                                Text(friend)
+                                Text(Usernames.shown(friend))
                                     .font(.caption)
                                     .foregroundColor(.secondary)
                             }

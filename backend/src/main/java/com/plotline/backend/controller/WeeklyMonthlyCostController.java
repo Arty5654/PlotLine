@@ -290,82 +290,99 @@ public class WeeklyMonthlyCostController {
      * Update dated costs (weekly or monthly) by adding delta values.
      * This creates the category if it doesn't exist.
      */
-    private void updateDatedCosts(String username, String type, LocalDate date, Map<String, Double> delta) {
-        try {
-            String periodKey = "weekly".equalsIgnoreCase(type) ? weekKey(date) : monthKey(date);
-            String key = "users/%s/costs/%s/%s.json".formatted(username, CostType.require(type), periodKey);
+    private void updateDatedCosts(String username, String type, LocalDate date, Map<String, Double> delta) throws Exception {
+        updateDatedCosts(username, type, date, delta, null);
+    }
 
-            log.debug("[DEBUG] updateDatedCosts: Loading from S3 key: {}", key);
-            Map<String, Object> period = loadJsonOrEmpty(key);
-            log.debug("[DEBUG] Loaded period: {}", period);
+    /**
+     * Adds to a day's costs. With an {@code entryId} (one grocery trip, say) it's added only once: the
+     * period file remembers the ids it has counted, so the app can safely retry after a failure.
+     * Throws if the file can't be read or saved, so a failed add isn't reported as done.
+     * @return false if this entryId was already counted (nothing changed)
+     */
+    private boolean updateDatedCosts(String username, String type, LocalDate date, Map<String, Double> delta,
+                                     String entryId) throws Exception {
+        String periodKey = "weekly".equalsIgnoreCase(type) ? weekKey(date) : monthKey(date);
+        String key = "users/%s/costs/%s/%s.json".formatted(username, CostType.require(type), periodKey);
 
-            // Initialize fields if new
-            period.putIfAbsent("periodKey", periodKey);
-            period.putIfAbsent("days", new LinkedHashMap<String, Object>());
-            period.putIfAbsent("totals", new LinkedHashMap<String, Object>());
+        log.debug("[DEBUG] updateDatedCosts: Loading from S3 key: {}", key);
+        // only a file that isn't there yet starts empty: starting from empty after a failed read
+        // would save over everything already spent this week or month
+        Map<String, Object> period = loadJsonOrEmptyIfMissing(key);
+        log.debug("[DEBUG] Loaded period: {}", period);
 
-            @SuppressWarnings("unchecked")
-            Map<String, Object> days = (Map<String, Object>) period.get("days");
-            @SuppressWarnings("unchecked")
-            Map<String, Object> totals = (Map<String, Object>) period.get("totals");
-
-            log.debug("[DEBUG] Current totals before update: {}", totals);
-
-            String dayKey = date.toString();
-            @SuppressWarnings("unchecked")
-            Map<String, Object> dayCostsRaw = (Map<String, Object>) days.getOrDefault(dayKey, new LinkedHashMap<>());
-
-            log.debug("[DEBUG] Current day costs for {}: {}", dayKey, dayCostsRaw);
-            log.debug("[DEBUG] Delta to add: {}", delta);
-
-            // Add delta to day's costs
-            for (var entry : delta.entrySet()) {
-                String cat = entry.getKey();
-                double addAmount = round2(entry.getValue());
-
-                double currentDay = 0.0;
-                Object dayVal = dayCostsRaw.get(cat);
-                if (dayVal instanceof Number) {
-                    currentDay = round2(((Number) dayVal).doubleValue());
-                }
-                dayCostsRaw.put(cat, round2(currentDay + addAmount));
-            }
-            days.put(dayKey, dayCostsRaw);
-
-            // Recalculate totals from ALL day entries (bulletproof — no drift)
-            totals.clear();
-            for (var dayEntry : days.values()) {
-                @SuppressWarnings("unchecked")
-                Map<String, Object> dc = (Map<String, Object>) dayEntry;
-                for (var ce : dc.entrySet()) {
-                    if (ce.getValue() instanceof Number) {
-                        double val = ((Number) ce.getValue()).doubleValue();
-                        double cur = 0.0;
-                        Object existing = totals.get(ce.getKey());
-                        if (existing instanceof Number) cur = ((Number) existing).doubleValue();
-                        totals.put(ce.getKey(), round2(cur + val));
-                    }
-                }
-            }
-
-            // Store start/end for weekly/monthly
-            if ("weekly".equalsIgnoreCase(type)) {
-                LocalDate start = date.minusDays((date.getDayOfWeek().getValue() % 7));
-                LocalDate end = start.plusDays(6);
-                period.put("start", start.toString());
-                period.put("end", end.toString());
-            } else {
-                YearMonth ym = YearMonth.from(date);
-                period.put("start", ym.atDay(1).toString());
-                period.put("end", ym.atEndOfMonth().toString());
-            }
-
-            saveJson(key, period);
-            log.debug("Updated {} costs for {}: {}", type, username, delta);
-        } catch (Exception e) {
-            log.error("updateDatedCosts error: {}", e.getMessage());
-            log.error("updateDatedCosts failed", e);
+        List<Object> entries = new ArrayList<>();
+        if (period.get("entries") instanceof List<?> saved) entries.addAll(saved);
+        if (entryId != null) {
+            if (entries.contains(entryId)) return false; // already counted: a retry
+            entries.add(entryId);
+            period.put("entries", entries);
         }
+
+        // Initialize fields if new
+        period.putIfAbsent("periodKey", periodKey);
+        period.putIfAbsent("days", new LinkedHashMap<String, Object>());
+        period.putIfAbsent("totals", new LinkedHashMap<String, Object>());
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> days = (Map<String, Object>) period.get("days");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> totals = (Map<String, Object>) period.get("totals");
+
+        log.debug("[DEBUG] Current totals before update: {}", totals);
+
+        String dayKey = date.toString();
+        @SuppressWarnings("unchecked")
+        Map<String, Object> dayCostsRaw = (Map<String, Object>) days.getOrDefault(dayKey, new LinkedHashMap<>());
+
+        log.debug("[DEBUG] Current day costs for {}: {}", dayKey, dayCostsRaw);
+        log.debug("[DEBUG] Delta to add: {}", delta);
+
+        // Add delta to day's costs
+        for (var entry : delta.entrySet()) {
+            String cat = entry.getKey();
+            double addAmount = round2(entry.getValue());
+
+            double currentDay = 0.0;
+            Object dayVal = dayCostsRaw.get(cat);
+            if (dayVal instanceof Number) {
+                currentDay = round2(((Number) dayVal).doubleValue());
+            }
+            dayCostsRaw.put(cat, round2(currentDay + addAmount));
+        }
+        days.put(dayKey, dayCostsRaw);
+
+        // Recalculate totals from ALL day entries (bulletproof — no drift)
+        totals.clear();
+        for (var dayEntry : days.values()) {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> dc = (Map<String, Object>) dayEntry;
+            for (var ce : dc.entrySet()) {
+                if (ce.getValue() instanceof Number) {
+                    double val = ((Number) ce.getValue()).doubleValue();
+                    double cur = 0.0;
+                    Object existing = totals.get(ce.getKey());
+                    if (existing instanceof Number) cur = ((Number) existing).doubleValue();
+                    totals.put(ce.getKey(), round2(cur + val));
+                }
+            }
+        }
+
+        // Store start/end for weekly/monthly
+        if ("weekly".equalsIgnoreCase(type)) {
+            LocalDate start = date.minusDays((date.getDayOfWeek().getValue() % 7));
+            LocalDate end = start.plusDays(6);
+            period.put("start", start.toString());
+            period.put("end", end.toString());
+        } else {
+            YearMonth ym = YearMonth.from(date);
+            period.put("start", ym.atDay(1).toString());
+            period.put("end", ym.atEndOfMonth().toString());
+        }
+
+        saveJson(key, period);
+        log.debug("Updated {} costs for {}: {}", type, username, delta);
+        return true;
     }
 
     @PostMapping("/merge")
@@ -415,10 +432,14 @@ public class WeeklyMonthlyCostController {
                 }
             }
 
-            // Use updateDatedCosts which ADDS to existing values
-            updateDatedCosts(username, type, date, delta);
+            // optional: the same entryId is only ever added once (the app retries with it)
+            Object entry = body.get("entryId");
+            String entryId = entry == null || String.valueOf(entry).isBlank() ? null : String.valueOf(entry);
 
-            return ResponseEntity.ok(Map.of("success", true, "added", delta));
+            // Use updateDatedCosts which ADDS to existing values
+            boolean added = updateDatedCosts(username, type, date, delta, entryId);
+
+            return ResponseEntity.ok(Map.of("success", true, "added", added ? delta : Map.of(), "alreadyAdded", !added));
         } catch (Exception e) {
             log.error("addDatedCosts failed", e);
             return ResponseEntity.status(500).body(Map.of("error", ErrorMessages.forApp(e)));
@@ -458,66 +479,63 @@ public class WeeklyMonthlyCostController {
     }
 
     /**
-     * Subtract costs from dated file (for undo). Prevents negative values.
+     * Subtract costs from dated file (for undo). Prevents negative values. Throws if the file can't be
+     * read or saved, so the app hears that the undo failed instead of being told it worked.
      */
-    private void subtractDatedCosts(String username, String type, LocalDate date, Map<String, Double> negativeDelta) {
-        try {
-            String periodKey = "weekly".equalsIgnoreCase(type) ? weekKey(date) : monthKey(date);
-            String key = "users/%s/costs/%s/%s.json".formatted(username, CostType.require(type), periodKey);
+    private void subtractDatedCosts(String username, String type, LocalDate date, Map<String, Double> negativeDelta) throws Exception {
+        String periodKey = "weekly".equalsIgnoreCase(type) ? weekKey(date) : monthKey(date);
+        String key = "users/%s/costs/%s/%s.json".formatted(username, CostType.require(type), periodKey);
 
-            Map<String, Object> period = loadJsonOrEmpty(key);
-            if (period.isEmpty()) return; // Nothing to subtract from
+        Map<String, Object> period = loadJsonOrEmptyIfMissing(key);
+        if (period.isEmpty()) return; // Nothing to subtract from
 
-            @SuppressWarnings("unchecked")
-            Map<String, Object> days = (Map<String, Object>) period.get("days");
-            @SuppressWarnings("unchecked")
-            Map<String, Object> totals = (Map<String, Object>) period.get("totals");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> days = (Map<String, Object>) period.get("days");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> totals = (Map<String, Object>) period.get("totals");
 
-            if (days == null || totals == null) return;
+        if (days == null || totals == null) return;
 
-            String dayKey = date.toString();
-            @SuppressWarnings("unchecked")
-            Map<String, Object> dayCosts = (Map<String, Object>) days.getOrDefault(dayKey, new LinkedHashMap<>());
+        String dayKey = date.toString();
+        @SuppressWarnings("unchecked")
+        Map<String, Object> dayCosts = (Map<String, Object>) days.getOrDefault(dayKey, new LinkedHashMap<>());
 
-            for (var entry : negativeDelta.entrySet()) {
-                String cat = entry.getKey();
-                double subtractAmount = Math.abs(entry.getValue());
+        for (var entry : negativeDelta.entrySet()) {
+            String cat = entry.getKey();
+            double subtractAmount = Math.abs(entry.getValue());
 
-                double currentDay = 0.0;
-                Object dayVal = dayCosts.get(cat);
-                if (dayVal instanceof Number) {
-                    currentDay = ((Number) dayVal).doubleValue();
-                }
-                double newDay = Math.max(0, round2(currentDay - subtractAmount));
-                if (newDay == 0) {
-                    dayCosts.remove(cat);
-                } else {
-                    dayCosts.put(cat, newDay);
-                }
+            double currentDay = 0.0;
+            Object dayVal = dayCosts.get(cat);
+            if (dayVal instanceof Number) {
+                currentDay = ((Number) dayVal).doubleValue();
             }
-            days.put(dayKey, dayCosts);
-
-            // Recalculate totals from ALL day entries
-            totals.clear();
-            for (var dayEntry : days.values()) {
-                @SuppressWarnings("unchecked")
-                Map<String, Object> dc = (Map<String, Object>) dayEntry;
-                for (var ce : dc.entrySet()) {
-                    if (ce.getValue() instanceof Number) {
-                        double val = ((Number) ce.getValue()).doubleValue();
-                        double cur = 0.0;
-                        Object existing = totals.get(ce.getKey());
-                        if (existing instanceof Number) cur = ((Number) existing).doubleValue();
-                        totals.put(ce.getKey(), round2(cur + val));
-                    }
-                }
+            double newDay = Math.max(0, round2(currentDay - subtractAmount));
+            if (newDay == 0) {
+                dayCosts.remove(cat);
+            } else {
+                dayCosts.put(cat, newDay);
             }
-
-            saveJson(key, period);
-            log.debug("Subtracted {} costs for {}: {}", type, username, negativeDelta);
-        } catch (Exception e) {
-            log.error("subtractDatedCosts error: {}", e.getMessage());
         }
+        days.put(dayKey, dayCosts);
+
+        // Recalculate totals from ALL day entries
+        totals.clear();
+        for (var dayEntry : days.values()) {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> dc = (Map<String, Object>) dayEntry;
+            for (var ce : dc.entrySet()) {
+                if (ce.getValue() instanceof Number) {
+                    double val = ((Number) ce.getValue()).doubleValue();
+                    double cur = 0.0;
+                    Object existing = totals.get(ce.getKey());
+                    if (existing instanceof Number) cur = ((Number) existing).doubleValue();
+                    totals.put(ce.getKey(), round2(cur + val));
+                }
+            }
+        }
+
+        saveJson(key, period);
+        log.debug("Subtracted {} costs for {}: {}", type, username, negativeDelta);
     }
 
     // Calander format for weekly costs
@@ -587,10 +605,13 @@ public class WeeklyMonthlyCostController {
             period.put("fixedCosts", fixedCosts);
 
             // fixed costs in the totals (budget summary, feedback, charts), each counted once: the fixed
-            // amount or what was recorded in that category, whichever is larger (they used to be added)
+            // amount or what was recorded in that category, whichever is larger (they used to be added).
+            // Only once tracking has started: a month before anything was recorded stays empty.
             @SuppressWarnings("unchecked")
             Map<String, Object> totals = (Map<String, Object>) period.get("totals");
-            com.plotline.backend.service.FixedCosts.countOnceInObjects(totals, fixedCosts);
+            if (countsFixedCosts(ym, hasSpending(totals), () -> firstTrackedMonth(normUser))) {
+                com.plotline.backend.service.FixedCosts.countOnceInObjects(totals, fixedCosts);
+            }
 
             return ResponseEntity.ok(period);
         } catch (Exception e) {
@@ -632,7 +653,7 @@ public class WeeklyMonthlyCostController {
             String periodKey = "weekly".equalsIgnoreCase(type) ? weekKey(date) : monthKey(date);
 
             String key = "users/%s/costs/%s/%s.json".formatted(username, CostType.require(type), periodKey);
-            Map<String, Object> period = loadJsonOrEmpty(key);
+            Map<String, Object> period = loadJsonOrEmptyIfMissing(key); // a failed read mustn't save over the month
 
             // init fields if new
             period.putIfAbsent("periodKey", periodKey);
@@ -753,6 +774,16 @@ public class WeeklyMonthlyCostController {
         return totals.entrySet().stream().filter(e -> e.getKey().toLowerCase().contains(part)).mapToDouble(Map.Entry::getValue).sum();
     }
 
+    /** a saving or investing line the Costs tab leaves out of "Spent" (the 401(k), taken from pay, isn't tracked at all) */
+    private static boolean isSavedLine(String category) {
+        return com.plotline.backend.plan.BudgetLines.isSaving(category) && !isTrackerExcluded(category);
+    }
+
+    /** a month's totals as spending: savings, investing and the 401(k) left out, like the Costs tab's "Spent" */
+    static void spendingOnly(Map<String, Double> totals) {
+        totals.keySet().removeIf(c -> com.plotline.backend.plan.BudgetLines.isSaving(c) || isTrackerExcluded(c));
+    }
+
     private static boolean isTrackerExcluded(String category) {
         String c = category.toLowerCase().replace("(", "").replace(")", "");
         return c.equals("401k") || c.equals("401k contribution");
@@ -783,6 +814,20 @@ public class WeeklyMonthlyCostController {
         } catch (Exception e) {
             return new LinkedHashMap<>();
         }
+    }
+
+    /** like loadJsonOrEmpty, but only a file that isn't there yet counts as empty: any other failure throws */
+    private Map<String, Object> loadJsonOrEmptyIfMissing(String key) throws Exception {
+        byte[] raw;
+        try {
+            raw = s3Service.downloadFile(key);
+        } catch (RuntimeException e) {
+            for (Throwable t = e; t != null; t = t.getCause()) {
+                if (t instanceof software.amazon.awssdk.services.s3.model.NoSuchKeyException) return new LinkedHashMap<>();
+            }
+            throw e;
+        }
+        return new ObjectMapper().readValue(raw, new TypeReference<Map<String,Object>>() {});
     }
 
     private void saveJson(String key, Map<String, Object> payload) throws Exception {
@@ -817,7 +862,10 @@ public class WeeklyMonthlyCostController {
         java.util.List<CatDelta> cutbacks,
         int monthsCompared,        // how many prior months were averaged
         String compare,            // "last", "3" or "6"
-        java.util.List<MonthTotal> history  // the 6 months up to this one, oldest first
+        java.util.List<MonthTotal> history, // the 6 months up to this one, oldest first
+        Double savedCurrent,       // this month's savings and investing, not in the totals; null when none
+        Integer soFarDay,          // a month still going: the day it's up to (the compared months cut at the same day); else null
+        java.util.List<CatDelta> soFarDeltas // with soFarDay: this month vs the same days of the compared months
     ) {}
 
     static record MonthTotal(String month, double total, boolean tracked) {}
@@ -847,13 +895,112 @@ public class WeeklyMonthlyCostController {
         return new LinkedHashMap<>();
     }
 
+    /**
+     * This month's spending against the same first {@code day} days of each compared month, averaged by
+     * category. Fixed costs count in full (as they do this month); amounts not tied to a day count too.
+     */
+    List<CatDelta> soFarDeltas(String normUser, Map<String, Double> current, List<String> priorKeys, int day,
+                               List<Map<String, Object>> fixedCosts) {
+        Map<String, Double> sum = new LinkedHashMap<>();
+        for (String key : priorKeys) {
+            Map<String, Double> through = monthThroughDay(normUser, key, day);
+            com.plotline.backend.service.FixedCosts.countOnce(through, fixedCosts);
+            spendingOnly(through);
+            through.forEach((c, v) -> sum.merge(c, v, Double::sum));
+        }
+        java.util.Set<String> cats = new java.util.TreeSet<>(current.keySet());
+        cats.addAll(sum.keySet());
+        List<CatDelta> out = new ArrayList<>();
+        for (String c : cats) {
+            double cur = round2(current.getOrDefault(c, 0.0));
+            double pre = round2(sum.getOrDefault(c, 0.0) / priorKeys.size());
+            double d = round2(cur - pre);
+            out.add(new CatDelta(c, cur, pre, d, pre == 0.0 ? null : round2(d / pre)));
+        }
+        return out;
+    }
+
+    /** a month's recorded amounts from its first {@code day} days, plus amounts not tied to a day */
+    @SuppressWarnings("unchecked")
+    Map<String, Double> monthThroughDay(String normUser, String monthKey, int day) {
+        Map<String, Double> out = new LinkedHashMap<>();
+        Map<String, Object> period;
+        try {
+            period = loadJsonOrEmpty("users/%s/costs/monthly/%s.json".formatted(normUser, monthKey));
+        } catch (Exception e) {
+            return out;
+        }
+        if (period.get("days") instanceof Map<?, ?> days) {
+            for (var d : days.entrySet()) {
+                LocalDate date;
+                try { date = LocalDate.parse(String.valueOf(d.getKey())); } catch (Exception e) { continue; }
+                if (date.getDayOfMonth() > day || !(d.getValue() instanceof Map<?, ?> costs)) continue;
+                for (var c : costs.entrySet()) {
+                    if (c.getValue() instanceof Number n) out.merge(String.valueOf(c.getKey()), n.doubleValue(), Double::sum);
+                }
+            }
+        }
+        if (period.get("adjustments") instanceof Map<?, ?> adj) {
+            for (var c : adj.entrySet()) {
+                if (c.getValue() instanceof Number n) out.merge(String.valueOf(c.getKey()), n.doubleValue(), Double::sum);
+            }
+        }
+        out.replaceAll((c, v) -> round2(v));
+        out.values().removeIf(v -> v == 0);
+        return out;
+    }
+
+    /** something was recorded (typed, scanned or synced from a bank) in these totals */
+    static boolean hasSpending(Map<String, ?> totals) {
+        if (totals == null) return false;
+        for (Object v : totals.values()) {
+            if (v instanceof Number n && n.doubleValue() != 0) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Whether a month's totals include the fixed costs: from the month tracking started (the first month
+     * with anything recorded, which can be before the budget was made when a bank's history is synced)
+     * onward, and always this month. A month before tracking started shows nothing, not just the bills.
+     */
+    static boolean countsFixedCosts(YearMonth month, boolean hasSpending, java.util.function.Supplier<YearMonth> firstTracked) {
+        if (hasSpending || !month.isBefore(YearMonth.now())) return true;
+        YearMonth first = firstTracked.get();
+        return first != null && !month.isBefore(first);
+    }
+
+    /** the first month with anything recorded, or null when nothing has been */
+    YearMonth firstTrackedMonth(String normUser) {
+        String prefix = "users/%s/costs/monthly/".formatted(normUser);
+        List<String> months = new ArrayList<>();
+        try {
+            for (String key : s3Service.listKeys(prefix)) {
+                String name = key.substring(prefix.length());
+                if (name.matches("\\d{4}-\\d{2}\\.json")) months.add(name.substring(0, 7));
+            }
+        } catch (Exception e) {
+            log.warn("Couldn't list {}'s tracked months", normUser, e);
+            return null;
+        }
+        java.util.Collections.sort(months);
+        for (String m : months) {
+            try {
+                if (hasSpending(readMonthlyTotalsOrEmpty(normUser, m))) return YearMonth.parse(m);
+            } catch (Exception ignored) { /* an unreadable month doesn't start tracking */ }
+        }
+        return null;
+    }
+
     /** GET /api/costs/feedback/{username}?month=YYYY-MM  */
     @GetMapping("/feedback/{username}")
     public ResponseEntity<?> getMonthlyFeedback(
             @PathVariable String username,
             @RequestParam(name = "month") String month, // "YYYY-MM"
             // what this month is compared with: "last" month, the "3"- or "6"-month average (of tracked months)
-            @RequestParam(name = "compare", defaultValue = "6") String compare
+            @RequestParam(name = "compare", defaultValue = "6") String compare,
+            // the user's day of the month, when it's the month they're in (the server's clock can be a day off)
+            @RequestParam(name = "day", required = false) Integer day
     ) {
         try {
             String normUser = normalize(username);
@@ -864,11 +1011,16 @@ public class WeeklyMonthlyCostController {
             // this month, with fixed costs counted once
             Map<String, Double> curTotals = readMonthlyTotalsOrEmpty(normUser, month);
             com.plotline.backend.service.FixedCosts.countOnce(curTotals, fixedCosts);
+            // savings and investing aren't spending (as on the Costs tab): shown on their own line
+            double savedCurrent = round2(curTotals.entrySet().stream()
+                    .filter(e -> isSavedLine(e.getKey())).mapToDouble(Map.Entry::getValue).sum());
+            spendingOnly(curTotals);
 
             // the compared months: the most recent tracked ones (up to a year back), as many as asked for
             int wanted = switch (compare) { case "last" -> 1; case "3" -> 3; default -> 6; };
             YearMonth ym = YearMonth.parse(month);
             java.util.List<Map<String, Double>> priorMonths = new java.util.ArrayList<>();
+            java.util.List<String> priorKeys = new java.util.ArrayList<>();
             String mostRecentPrevKey = null;
 
             for (int i = 1; i <= 12 && priorMonths.size() < wanted; i++) {
@@ -879,23 +1031,38 @@ public class WeeklyMonthlyCostController {
 
                 Map<String, Double> enriched = new LinkedHashMap<>(rawPrev);
                 com.plotline.backend.service.FixedCosts.countOnce(enriched, fixedCosts);
+                spendingOnly(enriched);
 
                 if (mostRecentPrevKey == null) mostRecentPrevKey = prevKey;
                 priorMonths.add(enriched);
+                priorKeys.add(prevKey);
             }
 
             // spending each month for the trend chart: this month and the 5 before (fixed costs counted once)
+            // (a month counts from when tracking started, the same rule as the Budget tab's monthly chart)
             java.util.List<MonthTotal> history = new java.util.ArrayList<>();
+            YearMonth[] firstTracked = new YearMonth[1];
+            boolean[] firstLooked = new boolean[1];
+            java.util.function.Supplier<YearMonth> first = () -> {
+                if (!firstLooked[0]) { firstTracked[0] = firstTrackedMonth(normUser); firstLooked[0] = true; }
+                return firstTracked[0];
+            };
             for (int i = 5; i >= 0; i--) {
                 YearMonth hm = ym.minusMonths(i);
                 String hk = String.format("%04d-%02d", hm.getYear(), hm.getMonthValue());
                 Map<String, Double> raw = i == 0 ? readMonthlyTotalsOrEmpty(normUser, month) : readMonthlyTotalsOrEmpty(normUser, hk);
-                boolean tracked = !raw.isEmpty();
-                com.plotline.backend.service.FixedCosts.countOnce(raw, fixedCosts);
+                boolean tracked = countsFixedCosts(hm, hasSpending(raw), first);
+                if (tracked) com.plotline.backend.service.FixedCosts.countOnce(raw, fixedCosts);
+                spendingOnly(raw);
                 history.add(new MonthTotal(hk, round2(raw.values().stream().mapToDouble(Double::doubleValue).sum()), tracked));
             }
 
             int monthsCompared = priorMonths.size();
+
+            // a month still going is compared with the same days of the earlier months (Dec 1-7 vs Nov 1-7)
+            int today = day != null ? day : ym.equals(YearMonth.now()) ? LocalDate.now().getDayOfMonth() : ym.lengthOfMonth();
+            Integer soFarDay = (day != null || ym.equals(YearMonth.now())) && today >= 1 && today < ym.lengthOfMonth()
+                    && monthsCompared > 0 ? today : null;
 
             // Build per-category averages across all N prior months (missing months count as $0)
             Map<String, Double> avgPrevTotals = new LinkedHashMap<>();
@@ -961,7 +1128,10 @@ public class WeeklyMonthlyCostController {
                 cutbacks,
                 monthsCompared,
                 compare,
-                history
+                history,
+                savedCurrent > 0 ? savedCurrent : null,
+                soFarDay,
+                soFarDay == null ? null : soFarDeltas(normUser, curTotals, priorKeys, soFarDay, fixedCosts)
             );
 
             // monthly trophies: once per finished month (they used to count every time this page loaded)

@@ -104,10 +104,9 @@ public class BudgetController {
             Map<String, Double> monthly;
             if (type.equals("monthly")) {
                 monthly = budget;
-                Map<String, Double> weekly = scaleBudget(budget, 1.0 / 4.0);
-                saveBudgetForType(username, "weekly", weekly);
+                saveBudgetForType(username, "weekly", com.plotline.backend.plan.BudgetFiles.weeklyCopy(budget));
             } else {
-                monthly = scaleBudget(budget, 4.0);
+                monthly = scaleBudget(budget, com.plotline.backend.plan.BudgetFiles.perMonth(1));
                 saveBudgetForType(username, "monthly", monthly);
             }
             budgetChanges.record(username); // tune suggestions wait a full month after a change
@@ -123,6 +122,16 @@ public class BudgetController {
     // Get Budget
     @GetMapping("/{username}/{type}")
     public ResponseEntity<Object> getBudget(@PathVariable String username, @PathVariable String type) {
+        // the weekly budget is always the monthly one × 12 ÷ 52 (older saved weekly copies used ÷ 4)
+        if (normalizeType(type).equals("weekly")
+                && loadBudget(username, "monthly").getBody() instanceof BudgetRequest monthly && monthly.getBudget() != null) {
+            return ResponseEntity.ok(new BudgetRequest(monthly.getUsername(), "weekly",
+                    com.plotline.backend.plan.BudgetFiles.weeklyCopy(monthly.getBudget())));
+        }
+        return loadBudget(username, type);
+    }
+
+    private ResponseEntity<Object> loadBudget(String username, String type) {
         try {
             String normUser = normalize(username);
             String normType = normalizeType(type);
@@ -198,6 +207,15 @@ public class BudgetController {
 
     @GetMapping("/{username}/{type}/groceries")
     public ResponseEntity<Object> getGroceriesBudget(@PathVariable String username, @PathVariable String type) {
+        // weekly: the monthly groceries × 12 ÷ 52, the same weekly budget the dashboard shows
+        if (normalizeType(type).equals("weekly")
+                && loadGroceries(username, "monthly").getBody() instanceof Map<?, ?> m && m.get("Groceries") instanceof Number n) {
+            return ResponseEntity.ok(Map.of("Groceries", com.plotline.backend.plan.BudgetFiles.perWeek(n.doubleValue())));
+        }
+        return loadGroceries(username, type);
+    }
+
+    private ResponseEntity<Object> loadGroceries(String username, String type) {
         String normUser = normalize(username);
         String normType = normalizeType(type);
 

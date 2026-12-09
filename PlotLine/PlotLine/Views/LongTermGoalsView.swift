@@ -14,6 +14,9 @@ struct LongTermGoalsView: View {
     @Binding var weeklyGoals: [TaskItem]
     let username: String
     var calendarVM: CalendarViewModel
+    /// the goals didn't load: say so (with Try Again) instead of "No long-term goals yet"
+    var loadFailed = false
+    var retry: () -> Void = {}
     @ObservedObject private var router = GoalsRouter.shared
 
     private struct GoalRef: Identifiable { let id: UUID }
@@ -25,12 +28,17 @@ struct LongTermGoalsView: View {
     @State private var opened: GoalRef?
     @State private var sharing: LongTermGoal?
     @State private var confirmReset = false
+    @State private var confirmDelete: LongTermGoal?
 
     var body: some View {
         List {
             Section {
                 if longTermGoals.isEmpty {
-                    emptyRow
+                    if loadFailed {
+                        LoadFailedView(what: "your long-term goals", retry: retry)
+                    } else {
+                        emptyRow
+                    }
                 } else {
                     ForEach(longTermGoals) { goal in
                         goalRow(goal)
@@ -65,18 +73,26 @@ struct LongTermGoalsView: View {
         }
         .sheet(item: $opened) { ref in
             LongTermGoalDetail(goalId: ref.id, goals: $longTermGoals, weeklyGoals: $weeklyGoals,
-                               username: username, calendarVM: calendarVM, onArchive: archiveGoal)
+                               username: username, calendarVM: calendarVM, onArchive: archiveGoal,
+                               onDelete: deleteGoal)
         }
         .sheet(item: $sharing) { goal in
             ShareGoalSheet(goal: .longTerm(goal), username: username)
         }
         .sheet(isPresented: $showArchived) {
-            ArchivedGoalsView(archivedGoals: $archivedGoals, unarchiveGoal: unarchiveGoal)
+            ArchivedGoalsView(archivedGoals: $archivedGoals, unarchiveGoal: unarchiveGoal, deleteGoal: deleteGoal)
         }
         .confirmationDialog("Delete all your long-term goals?", isPresented: $confirmReset, titleVisibility: .visible) {
             Button("Delete All", role: .destructive, action: resetGoals)
         } message: {
             Text("This also deletes your archived goals.") // the server clears both
+        }
+        .confirmationDialog("Delete \"\(confirmDelete?.title ?? "")\"?",
+                            isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } }),
+                            titleVisibility: .visible, presenting: confirmDelete) { goal in
+            Button("Delete Goal", role: .destructive) { deleteGoal(goal) }
+        } message: { _ in
+            Text("This can't be undone. Weekly goals made from its steps stay.")
         }
         .onAppear(perform: openRequestedGoal)
         // a tapped reminder: open that goal once it's loaded
@@ -130,7 +146,7 @@ struct LongTermGoalsView: View {
             }
             ProgressView(value: progress)
                 .tint(PLColor.success)
-            Text(goal.steps.isEmpty ? "No steps yet" : "\(goal.completedSteps) of \(goal.steps.count) steps")
+            Text(goal.steps.isEmpty ? "No steps yet" : LongTermGoal.stepsLabel(goal.completedSteps, of: goal.steps.count))
                 .font(.caption)
                 .foregroundColor(PLColor.textSecondary)
         }
@@ -144,12 +160,15 @@ struct LongTermGoalsView: View {
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
             Button { archiveGoal(goal) } label: { Label("Archive", systemImage: "archivebox") }
                 .tint(.orange)
+            Button { confirmDelete = goal } label: { Label("Delete", systemImage: "trash") }
+                .tint(.red)
         }
         .contextMenu {
             Button { opened = GoalRef(id: goal.id) } label: { Label("Open", systemImage: "list.bullet") }
             Button { editing = goal } label: { Label("Edit", systemImage: "pencil") }
             Button { sharing = goal } label: { Label("Share to Friends", systemImage: "person.2.fill") }
             Button { archiveGoal(goal) } label: { Label("Archive", systemImage: "archivebox") }
+            Button(role: .destructive) { confirmDelete = goal } label: { Label("Delete", systemImage: "trash") }
         }
     }
 
@@ -206,6 +225,29 @@ struct LongTermGoalsView: View {
                 AppBanner.report("unarchive the goal", error)
                 longTermGoals.removeAll { $0.id == goal.id }
                 if !archivedGoals.contains(where: { $0.id == goal.id }) { archivedGoals.append(goal) }
+                GoalReminders.syncLongTerm(longTermGoals)
+            }
+        }
+    }
+
+    /// deletes one goal, active or archived; it comes back if the server refuses
+    private func deleteGoal(_ goal: LongTermGoal) {
+        let activeIndex = longTermGoals.firstIndex { $0.id == goal.id }
+        let archivedIndex = archivedGoals.firstIndex { $0.id == goal.id }
+        longTermGoals.removeAll { $0.id == goal.id }
+        archivedGoals.removeAll { $0.id == goal.id }
+        GoalReminders.syncLongTerm(longTermGoals)
+        Task {
+            do {
+                try await GoalsAPI.deleteLongTerm(goal.id)
+            } catch {
+                AppBanner.report("delete the goal", error)
+                if let activeIndex, !longTermGoals.contains(where: { $0.id == goal.id }) {
+                    longTermGoals.insert(goal, at: min(activeIndex, longTermGoals.count))
+                }
+                if let archivedIndex, !archivedGoals.contains(where: { $0.id == goal.id }) {
+                    archivedGoals.insert(goal, at: min(archivedIndex, archivedGoals.count))
+                }
                 GoalReminders.syncLongTerm(longTermGoals)
             }
         }

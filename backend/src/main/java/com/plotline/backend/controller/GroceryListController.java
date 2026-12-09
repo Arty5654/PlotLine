@@ -7,6 +7,7 @@ import com.plotline.backend.service.OpenAIService;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.plotline.backend.service.MealService;
 import com.plotline.backend.service.GroceryPriceCache;
+import com.plotline.backend.service.GroceryQuantity;
 
 import com.plotline.backend.dto.GroceryItem;
 import com.plotline.backend.dto.GroceryList;
@@ -252,6 +253,19 @@ public class GroceryListController {
         }
     }
 
+    /**
+     * The list is named after the meal it was made for, the same name as its saved recipe
+     * ("Vegan Lasagna"), not the typed name plus "(Modified for dietary restrictions)", which
+     * didn't match the meal and was cut off everywhere. Without a recipe name, the typed name.
+     */
+    static String listNameForMeal(String requestedName, JsonNode meal) {
+        if (meal != null && meal.isObject()) {
+            String name = meal.path("mealName").asText("").trim();
+            if (!name.isEmpty()) return name;
+        }
+        return requestedName.trim();
+    }
+
     @PostMapping("/generate-from-meal")
     public ResponseEntity<String> generateListFromMeal(@RequestBody Map<String, String> request) {
         try {
@@ -307,13 +321,15 @@ public class GroceryListController {
             if (itemsNode == null || !itemsNode.isArray()) {
                 return ResponseEntity.status(500).body("Invalid response format: missing items array");
             }
+            // the list and the saved meal both get packages to buy, not recipe amounts
+            GroceryQuantity.normalize(itemsNode);
             boolean modified = rootNode.has("modifications");
-            String listName = modified ? mealName + " (Modified for dietary restrictions)" : mealName;
+            JsonNode meal = rootNode.isObject() ? rootNode.get("meal") : null;
+            String listName = listNameForMeal(mealName, meal);
             String listId = groceryListService.generateGroceryListFromMeal(
                 listName, username, mapper.writeValueAsString(itemsNode), "meal");
 
             // save the recipe as the list's meal, so the list can open it ("View Recipe")
-            JsonNode meal = rootNode.isObject() ? rootNode.get("meal") : null;
             if (meal != null && meal.isObject() && meal.has("recipe")) {
                 try {
                     List<Map<String, Object>> items = mapper.convertValue(itemsNode, new TypeReference<>() { });
@@ -374,7 +390,11 @@ public class GroceryListController {
     }
 
     // Get cost of the groccery item live (as soon as user inputs it into the list)
-    /** Total price of the items: each item's unit price comes from the shared price cache (AI-estimated when new or stale). */
+    /**
+     * Total price of the items. Each item's pack price comes from the shared price cache (AI-estimated
+     * when new or stale), and an item costs enough whole packs for its quantity: "12 taco shells" is one
+     * box of 12, "2 tomatoes" two tomatoes.
+     */
     @PostMapping("/estimate-grocery-cost-live")
     public ResponseEntity<Double> estimateGroceryCost2(@RequestBody GroceryCostEstimateRequest request) {
         try {
@@ -382,16 +402,9 @@ public class GroceryListController {
             double total = 0;
             for (GroceryItem item : request.getItems() == null ? List.<GroceryItem>of() : request.getItems()) {
                 if (item.getName() == null || item.getName().isBlank()) continue;
-                double unit = groceryPriceCache.unitPrice(item.getName(), location, () -> {
-                    GroceryItem one = new GroceryItem();
-                    one.setName(item.getName());
-                    one.setQuantity(1);
-                    GroceryCostEstimateRequest single = new GroceryCostEstimateRequest();
-                    single.setLocation(location);
-                    single.setItems(List.of(one));
-                    return openAIService.estimateGroceryCost(single);
-                });
-                total += unit * Math.max(1, item.getQuantity());
+                GroceryPriceCache.PackPrice pack = groceryPriceCache.packPrice(item.getName(), location,
+                        () -> openAIService.estimateGroceryPack(item.getName(), location));
+                total += pack.total(item.getQuantity());
             }
             return ResponseEntity.ok(Math.round(total * 100) / 100.0);
         } catch (Exception e) {

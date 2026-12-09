@@ -17,6 +17,8 @@ struct BudgetInputView: View {
     @State private var budgetingWarnings: String = ""
     
     @State private var userIncome: Double = 0.0
+    /// pay before taxes a month (the quiz's salary ÷ 12): the rent rule uses it, like Rent Check
+    @State private var grossMonthly: Double = 0.0
     @State private var userRent: Double = 0.0
     
     @State private var warningsAcknowledged: Bool = false
@@ -201,7 +203,7 @@ struct BudgetInputView: View {
                     HStack(spacing: PLSpacing.sm) {
                         Button("Clear All", action: clearAllBudget)
                             .buttonStyle(PrimaryButton(color: PLColor.danger))
-                        Button("Revert to LLM Budget", action: revertToOriginalBudget)
+                        Button("Use Suggested Budget", action: revertToOriginalBudget)
                             .buttonStyle(OutlineButton(tint: PLColor.warning))
                     }
                 }
@@ -249,7 +251,7 @@ struct BudgetInputView: View {
         }
         .onAppear {
             if let prefilled = prefilledBudget {
-                self.budgetItems = prefilled.map { BudgetItem(category: $0.key, amount: String($0.value)) }
+                self.budgetItems = prefilled.map { BudgetItem(category: $0.key, amount: BudgetItem.text($0.value)) }
             } else {
                 fetchTakeHomeFromLastQuiz()
                 fetchBudgetData()
@@ -299,12 +301,21 @@ private struct BudgetRow: View {
             Text(item.category)
                 .frame(width: 130, alignment: .leading)
             
-            TextField("Amount ($)", text: $item.amount)
-                .keyboardType(.decimalPad)
-                .textFieldStyle(.roundedBorder)
-                .onChange(of: item.amount) { _, newValue in
-                    onChangeAmount(newValue)
-                }
+            // "$ 1,650": shown with a dollar sign and commas, kept as plain digits
+            HStack(spacing: 4) {
+                Text("$").foregroundColor(PLColor.textSecondary)
+                TextField("Amount", text: Binding(get: { MoneyText.grouped(item.amount) },
+                                                  set: { item.amount = MoneyText.digits($0) }))
+                    .keyboardType(.decimalPad)
+                    .onChange(of: item.amount) { _, newValue in
+                        onChangeAmount(newValue)
+                    }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(Color(.systemBackground))
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(.separator), lineWidth: 0.5))
             
             Spacer(minLength: PLSpacing.sm)
             Button(action: onRemove) {
@@ -413,7 +424,7 @@ extension BudgetInputView {
                 let decoded = try JSONDecoder().decode(BudgetResponse.self, from: data ?? Data())
                 let filtered = decoded.budget
                     .filter { !self.is401kKey($0.key) }
-                    .map { BudgetItem(category: $0.key, amount: String($0.value)) }
+                    .map { BudgetItem(category: $0.key, amount: BudgetItem.text($0.value)) }
                 DispatchQueue.main.async {
                     self.budgetItems = filtered
                     self.budgetLoaded = true
@@ -479,16 +490,27 @@ extension BudgetInputView {
         let savings = budgetItems.filter { Plan.isSaving($0.category) }.compactMap { Double($0.amount) }.reduce(0, +)
         let eatingOut = Double(budgetItems.first(where: { $0.category == "Eating Out" })?.amount ?? "0") ?? 0
         
+        if let text = Self.rentWarning(rent: rent, grossMonthly: grossMonthly) { budgetingWarnings += "• \(text)\n" }
         if userIncome > 0 {
-            if rent > userIncome * 0.3   { budgetingWarnings += "• Rent exceeds 30% of monthly income.\n" }
-            if savings < userIncome * 0.1 { budgetingWarnings += "• Savings are below 10% of income.\n" }
-            if totalAllowance > 0 && totalEntered > totalAllowance {
+            if savings < userIncome * 0.1 { budgetingWarnings += "• Savings are below 10% of your take-home.\n" }
+            // the same $1 leeway as "Every dollar planned" (lines are whole dollars, pay has cents)
+            if totalAllowance > 0 && totalEntered - totalAllowance >= 1 {
                 budgetingWarnings += "• Your monthly budget is over by $\(String(format: "%.2f", totalEntered - totalAllowance)).\n"
             }
         }
         if eatingOut > 200 { budgetingWarnings += "• High eating out cost—consider cooking at home.\n" }
     }
     
+    /// Rent Check's rule: more than 30% of pay before taxes is tight (nil when it fits, or pay isn't known)
+    static func rentWarning(rent: Double, grossMonthly: Double) -> String? {
+        guard rent > 0, grossMonthly > 0 else { return nil }
+        switch RentCheck.verdict(rent: rent, grossMonthly: grossMonthly) {
+        case .comfortable, .standard: return nil
+        case .tight, .tooMuch:
+            return "Rent is \(Int((rent / grossMonthly * 100).rounded()))% of your pay before taxes (the usual rule is 30%)."
+        }
+    }
+
     private func clearAllBudget() {
         let urlString = "\(BackendConfig.baseURLString)/api/budget/\(username)/\(backendType)"
         guard let url = URL(string: urlString) else { return }
@@ -546,7 +568,11 @@ extension BudgetInputView {
             do {
                 if let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                    let net = parseNumber(obj["monthlyNet"]) {
-                    DispatchQueue.main.async { self.userIncome = net }
+                    let yearly = parseNumber(obj["yearlyIncome"]) ?? 0
+                    DispatchQueue.main.async {
+                        self.userIncome = net
+                        self.grossMonthly = yearly / 12
+                    }
                 } else {
                     self.fetchIncomeData()
                 }

@@ -15,6 +15,13 @@ struct QuizAnswers {
     var k401Percent: Double?
     var debts: [Debt] = []
     var monthlyNet: Double?          // take-home a month, worked out when the quiz was saved
+    /// health, dental and vision through work, per paycheck (taken out before taxes, like the quiz does)
+    var insurancePerPaycheck: Double = 0
+    /// paychecks a year (52, 26, 24 or 12)
+    var payPeriods: Int = 26
+
+    /// insurance a year, as the quiz took it off before working out take-home
+    var insuranceYearly: Double { insurancePerPaycheck * Double(payPeriods) }
 }
 
 /// POST budget-line: there isn't that much in Savings (or unassigned); `available` is the most it can be
@@ -195,6 +202,12 @@ enum PlanAPI {
                                   state: json["state"] as? String,
                                   k401Percent: number(json["401(k) Contribution"]),
                                   monthlyNet: number(json["monthlyNet"]))
+        if let insurance = json["insurance"] as? [String: Any] {
+            answers.insurancePerPaycheck = ["health", "dental", "vision"].compactMap { number(insurance[$0]) }.reduce(0, +)
+            if let periods = number(insurance["payFrequency"]).map(Int.init), [12, 24, 26, 52].contains(periods) {
+                answers.payPeriods = periods
+            }
+        }
         for item in json["debts"] as? [[String: Any]] ?? [] {
             guard let balance = number(item["principal"]), balance > 0 else { continue }
             let name = (item["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Debt"

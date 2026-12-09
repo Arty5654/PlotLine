@@ -22,7 +22,8 @@ struct PaywallView: View {
     @State private var errorMessage: String?
     @State private var showingDeleteAccount = false
 
-    private let features: [(String, String)] = [
+    /// what PlotLine Plus includes (also listed on Membership & Billing)
+    static let features: [(String, String)] = [
         ("chart.pie.fill", "Budgets, spending and subscriptions in one place"),
         ("chart.line.uptrend.xyaxis", "Investing portfolio, watchlist and ratings"),
         ("leaf.fill", "Nutrition tracking, meals and grocery lists"),
@@ -37,7 +38,7 @@ struct PaywallView: View {
                     .padding(.top, 24)
 
                 VStack(alignment: .leading, spacing: 14) {
-                    ForEach(features, id: \.1) { icon, text in
+                    ForEach(Self.features, id: \.1) { icon, text in
                         HStack(alignment: .top, spacing: 12) {
                             Image(systemName: icon)
                                 .foregroundColor(AuthStyle.accent)

@@ -112,10 +112,17 @@ struct AffordView: View {
             }
             VStack(alignment: .leading, spacing: 6) {
                 Text(monthly ? "How much a month?" : "How much?").font(.headline)
-                TextField("$0", text: $price)
-                    .keyboardType(.decimalPad)
-                    .textFieldStyle(.roundedBorder)
-                    .focused($typing)
+                HStack(spacing: 6) {
+                    Text("$").foregroundColor(PLColor.textSecondary)
+                    TextField("0", text: $price)
+                        .keyboardType(.decimalPad)
+                        .focused($typing)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .background(Color(.systemBackground))
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(.separator), lineWidth: 0.5))
                 Toggle("It's a monthly cost (a gym, a car payment)", isOn: $monthly)
                     .font(.subheadline)
             }
@@ -214,7 +221,7 @@ struct AffordView: View {
                 .font(.title3.bold())
                 .foregroundColor(color(r.tone))
             Text(r.detail).font(.subheadline)
-            if let ready = r.readyBy, r.verdict != "notYet", r.perMonth > 0 {
+            if let ready = r.readyBy, r.verdict != "notYet", r.perMonth > 0, AffordResult.waitIsWorthShowing(ready) {
                 Label("Or wait: at \(r.perMonth.dollars()) a month, you'll have it around \(AffordResult.monthName(ready)).",
                       systemImage: "calendar")
                     .font(.subheadline.weight(.semibold))
@@ -234,7 +241,7 @@ struct AffordView: View {
                 Text("Where the money comes from").font(.headline)
                 ForEach(Array(r.sources.enumerated()), id: \.offset) { _, source in
                     HStack(alignment: .top) {
-                        Image(systemName: sourceIcon(source.kind)).foregroundColor(source.kind == "emergency" ? PLColor.danger : PLColor.tint)
+                        Image(systemName: Self.sourceIcon(source.kind, label: source.label)).foregroundColor(source.kind == "emergency" ? PLColor.danger : PLColor.tint)
                             .frame(width: 22)
                         Text(source.label).font(.subheadline)
                         Spacer()
@@ -340,8 +347,12 @@ struct AffordView: View {
         let perMonth = selected.reduce(0) { $0 + $1.amount }
         let ready = r.readyBy(price: purchase.price, cutsPerMonth: perMonth)
         return VStack(alignment: .leading, spacing: PLSpacing.sm) {
-            Text(plan.monthlyNeeded > 0 ? "Make room for it" : "Get it sooner").font(.headline)
-            Text(plan.monthlyNeeded > 0
+            // it fits now by skipping fun spending: this is the other way, spread over a few months
+            let spread = r.verdict == "fitsIfYouSkip"
+            Text(spread ? "Or spread it out" : plan.monthlyNeeded > 0 ? "Make room for it" : "Get it sooner").font(.headline)
+            Text(spread
+                 ? "Instead of skipping fun spending now, save about \(plan.monthlyNeeded.dollars()) more a month for \(plan.months) month\(plan.months == 1 ? "" : "s"):"
+                 : plan.monthlyNeeded > 0
                  ? "You'd need about \(plan.monthlyNeeded.dollars()) more a month\(purchase.monthly ? "" : " for \(plan.months) month\(plan.months == 1 ? "" : "s")"). Pick what to cut for now:"
                  : "Your budget gets there on its own. These would get you there faster:")
                 .font(.subheadline).foregroundColor(PLColor.textSecondary)
@@ -379,6 +390,9 @@ struct AffordView: View {
 
             if perMonth > 0, let ready {
                 Text("With these, \(perMonth.dollars()) more a month: about \(AffordResult.monthName(ready)).")
+                    .font(.subheadline.weight(.semibold))
+            } else if perMonth > 0, !purchase.monthly {
+                Text("With these, \(perMonth.dollars()) more a month: still more than 5 years away.")
                     .font(.subheadline.weight(.semibold))
             }
 
@@ -487,11 +501,21 @@ struct AffordView: View {
         }
     }
 
-    private func sourceIcon(_ kind: String) -> String {
+    /// skipped spending gets its category's icon ("Skip $40 of this month's Entertainment"), not one for all
+    static func sourceIcon(_ kind: String, label: String = "") -> String {
         switch kind {
         case "unassigned": return "tray"
         case "savings": return "banknote"
-        case "wants": return "fork.knife"
+        case "wants":
+            let l = label.lowercased()
+            if l.contains("eating out") || l.contains("dining") || l.contains("restaurant") { return "fork.knife" }
+            if l.contains("entertainment") { return "ticket" }
+            if l.contains("shopping") || l.contains("clothing") { return "bag" }
+            if l.contains("travel") || l.contains("vacation") { return "airplane" }
+            if l.contains("gym") || l.contains("fitness") { return "figure.run" }
+            if l.contains("hobb") { return "paintpalette" }
+            if l.contains("coffee") { return "cup.and.saucer" }
+            return "minus.circle"
         case "goal": return "target"
         case "emergency": return "cross.case"
         default: return "calendar"

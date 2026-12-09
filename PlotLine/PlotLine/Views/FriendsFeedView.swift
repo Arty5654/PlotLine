@@ -6,9 +6,13 @@ struct FriendsFeedView: View {
 
     /// posts to show before the first load (Xcode previews)
     init(previewPosts: [FriendPost] = []) {
-        _posts = State(initialValue: previewPosts)
-        _isLoading = State(initialValue: previewPosts.isEmpty)
+        // reopening Friends shows the last feed at once while it refreshes, not a spinner
+        let start = previewPosts.isEmpty ? FeedMemory.posts(for: Self.loggedInUser) : previewPosts
+        _posts = State(initialValue: start)
+        _isLoading = State(initialValue: start.isEmpty)
     }
+
+    private static var loggedInUser: String { UserDefaults.standard.string(forKey: "loggedInUsername") ?? "Guest" }
     @State private var showOnlyMyPosts = false
     @State private var newComments: [UUID: String] = [:]
     @State private var replyingTo: [UUID: PostComment] = [:]
@@ -121,23 +125,38 @@ struct FriendsFeedView: View {
                 await loadFeed(quiet: true)
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+            Task { await loadFeed(quiet: true) }
+        }
     }
 
     private func weeklyGoal(_ goal: WeeklyGoalShare) -> some View {
-        let due = goal.dueDate.flatMap { GoalReminder.dayFormatter.date(from: $0) }
+        let status = Self.dueStatus(goal)
         return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
-                Image(systemName: goal.completed ? "checkmark.circle.fill" : "circle")
-                    .foregroundColor(goal.completed ? PLColor.success : Color(.tertiaryLabel))
+                Image(systemName: goal.completed ? "checkmark.circle.fill" : status.overdue ? "exclamationmark.circle" : "circle")
+                    .foregroundColor(goal.completed ? PLColor.success : status.overdue ? PLColor.warning : Color(.tertiaryLabel))
                 Text(goal.name)
                     .font(.headline)
             }
-            Text(["Weekly goal", "\(goal.priority) priority",
-                  goal.completed ? "Done" : due.map { "Due \(WeeklyGoalsView.shortDate($0))" }]
-                .compactMap { $0 }.joined(separator: " · "))
-                .font(.caption)
+            (Text(["Weekly goal", "\(goal.priority) priority"].joined(separator: " · "))
                 .foregroundColor(PLColor.textSecondary)
+             + Text(status.text.map { " · \($0)" } ?? "")
+                .foregroundColor(status.overdue ? PLColor.warning : PLColor.textSecondary))
+                .font(.caption)
         }
+    }
+
+    /// "Done", "Due Dec 9", or "Overdue, was due Oct 9" once the day has passed and it wasn't marked done
+    /// (a post keeps the goal as it was when shared, so a goal from weeks ago would still say "Due Oct 9")
+    static func dueStatus(_ goal: WeeklyGoalShare, now: Date = Date(), calendar: Calendar = .current) -> (text: String?, overdue: Bool) {
+        if goal.completed { return ("Done", false) }
+        guard let due = goal.dueDate.flatMap({ GoalReminder.dayFormatter.date(from: $0) }) else { return (nil, false) }
+        let date = WeeklyGoalsView.shortDate(due)
+        if calendar.startOfDay(for: due) < calendar.startOfDay(for: now) {
+            return ("Overdue, was due \(date)", true)
+        }
+        return ("Due \(date)", false)
     }
 
     private func postCard(_ post: FriendPost) -> some View {
@@ -228,7 +247,8 @@ struct FriendsFeedView: View {
             CommentComposer(
                 text: Binding(get: { newComments[post.id] ?? "" }, set: { newComments[post.id] = $0 }),
                 replyingTo: Binding(get: { replyingTo[post.id] }, set: { replyingTo[post.id] = $0 }),
-                sending: sending.contains(post.id)
+                sending: sending.contains(post.id),
+                me: username
             ) {
                 Task { await commentOnPost(post) }
             }
@@ -276,6 +296,7 @@ struct FriendsFeedView: View {
             guard load > loadShown, changes == changesBefore else { return }
             loadShown = load
             posts = fresh
+            FeedMemory.remember(fresh, for: username)
         } catch {
             if !quiet { AppBanner.report("load the goal feed", error, retry: { fetchFriendsFeed() }) }
         }
@@ -396,4 +417,12 @@ struct WeeklyGoalShare: Codable, Hashable {
     var priority: String
     var dueDate: String?   // "yyyy-MM-dd"
     var completed: Bool
+}
+
+/// The last feed loaded, per account, for this run of the app (nothing is written to disk).
+@MainActor
+enum FeedMemory {
+    private static var byUser: [String: [FriendPost]] = [:]
+    static func posts(for user: String) -> [FriendPost] { byUser[user.lowercased()] ?? [] }
+    static func remember(_ posts: [FriendPost], for user: String) { byUser[user.lowercased()] = posts }
 }

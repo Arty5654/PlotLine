@@ -205,6 +205,45 @@ class GoalsFeatureTest extends FeatureTestBase {
     }
 
     @Test
+    @DisplayName("\"Not now\" to Post to Chat: the goal is still completed, nothing is posted, and a linked goal isn't posted either")
+    void notNowKeepsGoalsOutOfChat() throws Exception {
+        User me = newUser();
+        String base = "/api/goals/" + me.name();
+        ok(postJson(me, base, task(9, "Gym 3x")));
+        String weekly = "Has completed \"Gym 3x\" from their weekly goals!";
+
+        ok(putJson(me, base + "/9/completion", Map.of("isCompleted", true, "share", false)));
+        assertThat(weeklyGoal(me, 9).get("completed").asBoolean()).isTrue();
+        assertThat(chatCount(me, weekly)).isZero();
+        // unchecking and checking again with "Post" shares it
+        ok(putJson(me, base + "/9/completion", Map.of("isCompleted", false)));
+        ok(putJson(me, base + "/9/completion", Map.of("isCompleted", true, "share", true)));
+        assertThat(chatCount(me, weekly)).isEqualTo(1);
+
+        // a one-step long-term goal finished from its weekly goal: one answer covers both posts
+        UUID goalId = UUID.randomUUID();
+        UUID step = UUID.randomUUID();
+        ok(postJson(me, base + "/long-term", Map.of("id", goalId.toString(), "title", "Spanish",
+                "steps", List.of(Map.of("id", step.toString(), "name", "Lesson", "isCompleted", false)))));
+        Map<String, Object> linked = new java.util.HashMap<>(task(10, "Lesson"));
+        linked.put("longTermGoalId", goalId.toString());
+        linked.put("longTermStepId", step.toString());
+        ok(postJson(me, base, linked));
+        String longTerm = "Has completed the long-term goal \"Spanish\"!";
+        ok(putJson(me, base + "/10/completion", Map.of("isCompleted", true, "share", false)));
+        assertThat(step(me, goalId, step).get("completed").asBoolean()).isTrue();
+        assertThat(chatCount(me, longTerm)).isZero();
+        assertThat(chatCount(me, "Has completed \"Lesson\" from their weekly goals!")).isZero();
+
+        // ...and from the step side
+        ok(putJson(me, base + "/long-term/" + goalId + "/steps/" + step, Map.of("isCompleted", false)));
+        ok(putJson(me, base + "/long-term/" + goalId + "/steps/" + step, Map.of("isCompleted", true, "share", false)));
+        assertThat(weeklyGoal(me, 10).get("completed").asBoolean()).isTrue();
+        assertThat(chatCount(me, longTerm)).isZero();
+        assertThat(chatCount(me, "Has completed \"Lesson\" from their weekly goals!")).isZero();
+    }
+
+    @Test
     @DisplayName("Editing a weekly goal saves the change")
     void editWeeklyGoal() throws Exception {
         User me = newUser();
@@ -243,6 +282,31 @@ class GoalsFeatureTest extends FeatureTestBase {
 
         ok(deleteAs(me, "/api/goals/{u}/long-term/reset", me.name()));
         assertThat(longTerm(me).get("longTermGoals")).isEmpty();
+    }
+
+    @Test
+    @DisplayName("One long-term goal can be deleted, even the only one, and an archived one too; the others stay")
+    void deleteOneLongTermGoal() throws Exception {
+        User me = newUser();
+        UUID only = UUID.randomUUID();
+        ok(postJson(me, "/api/goals/" + me.name() + "/long-term", Map.of("id", only.toString(), "title", "Only goal", "steps", List.of())));
+        ok(deleteAs(me, "/api/goals/{u}/long-term/{g}", me.name(), only));
+        assertThat(longTerm(me).get("longTermGoals")).isEmpty();
+        call(deleteAs(me, "/api/goals/{u}/long-term/{g}", me.name(), only), 404); // already gone
+
+        UUID kept = UUID.randomUUID();
+        UUID archived = UUID.randomUUID();
+        ok(postJson(me, "/api/goals/" + me.name() + "/long-term", Map.of("id", kept.toString(), "title", "Kept goal", "steps", List.of())));
+        ok(postJson(me, "/api/goals/" + me.name() + "/long-term", Map.of("id", archived.toString(), "title", "Old goal", "steps", List.of())));
+        ok(as(me, org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                .put("/api/goals/{u}/long-term/{g}/archive", me.name(), archived)));
+        ok(deleteAs(me, "/api/goals/{u}/long-term/{g}", me.name(), archived));
+        JsonNode goals = longTerm(me);
+        assertThat(goals.get("archivedGoals").toString()).doesNotContain("Old goal");
+        assertThat(goals.get("longTermGoals").toString()).contains("Kept goal");
+
+        call(deleteAs(newUser(), "/api/goals/{u}/long-term/{g}", me.name(), kept), 403); // not someone else's
+        assertThat(longTerm(me).get("longTermGoals").toString()).contains("Kept goal");
     }
 
     @Test

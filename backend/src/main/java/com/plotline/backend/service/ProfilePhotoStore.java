@@ -106,6 +106,15 @@ public class ProfilePhotoStore {
         return saved == null ? url : url + "?v=" + saved.getEpochSecond();
     }
 
+    /**
+     * The user took their picture off their profile. Throws if it couldn't be removed from where it's
+     * shown, so the app can say so; an older copy in the data bucket goes quietly.
+     */
+    public void remove(String user) {
+        s3.deleteObject(DeleteObjectRequest.builder().bucket(bucket()).key(key(user)).build());
+        if (separate()) deleteQuietly(DATA_BUCKET, key(user));
+    }
+
     /** removes the picture from both buckets (account deletion) */
     public void delete(String user) {
         deleteQuietly(DATA_BUCKET, key(user));

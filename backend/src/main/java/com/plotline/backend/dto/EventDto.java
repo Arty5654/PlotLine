@@ -14,6 +14,9 @@ public class EventDto {
     private String recurrenceRule;
     private String recurrenceEnd;
     private List<String> excludedDates = new java.util.ArrayList<>();
+    // a date of a repeating event that was changed on its own: the series it came from, so deleting
+    // "all events" deletes it too
+    private String detachedFrom;
     private String startDate; // stored as string
     private String endDate;   // stored as string
     private String eventType;
@@ -146,12 +149,21 @@ public class EventDto {
         this.excludedDates = excludedDates == null ? new java.util.ArrayList<>() : excludedDates;
     }
 
+    public String getDetachedFrom() {
+        return detachedFrom;
+    }
+
+    public void setDetachedFrom(String detachedFrom) {
+        this.detachedFrom = detachedFrom == null || detachedFrom.isBlank() ? null : detachedFrom;
+    }
+
     /** the place and how it repeats, e.g. onto an invited friend's copy */
     public void copyDetailsFrom(EventDto other) {
         this.location = other.location;
         this.recurrenceRule = other.recurrenceRule;
         this.recurrenceEnd = other.recurrenceEnd;
         this.excludedDates = new java.util.ArrayList<>(other.getExcludedDates());
+        this.detachedFrom = other.detachedFrom;
     }
 
     /** same title, time, place and repeat (what an import can change) */

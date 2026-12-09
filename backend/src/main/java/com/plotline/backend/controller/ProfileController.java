@@ -106,6 +106,17 @@ public class ProfileController {
         }
     }
 
+    // back to the placeholder; returns the picture's address, now without a version ("?v=")
+    @PostMapping("/remove-profile-pic")
+    public ResponseEntity<String> removeProfilePicture(@RequestParam("username") String username) {
+        try {
+            return ResponseEntity.ok(userProfileService.removeProfilePicture(username));
+        } catch (Exception e) {
+            log.error("removeProfilePicture failed", e);
+            return ResponseEntity.status(500).body("Error removing profile picture");
+        }
+    }
+
     @GetMapping("/get-profile-pic")
     @ActingUser(value = {}, others = {"username"}) // pictures are public
     public ResponseEntity<Map<String, String>> getProfilePicture(@RequestParam String username) {   

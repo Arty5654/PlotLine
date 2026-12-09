@@ -28,6 +28,9 @@ struct WeeklyGoalsView: View {
     @Binding var selectedPriorityFilter: Priority?
     let username: String
     var calendarVM: CalendarViewModel
+    /// the goals didn't load: say so (with Try Again) instead of "No goals yet"
+    var loadFailed = false
+    var retry: () -> Void = {}
     @ObservedObject private var router = GoalsRouter.shared
 
     @Environment(\.colorScheme) var colorScheme
@@ -45,6 +48,9 @@ struct WeeklyGoalsView: View {
     @State private var editor: Editor?
     @State private var sharing: TaskItem?
     @State private var confirmReset = false
+    @State private var confirmDelete: TaskItem?
+    /// checked off, waiting for "Post to Chat?"
+    @State private var askingToPost: TaskItem?
 
     @State private var showingGroceryAlert = false
     @State private var showingGroceryActionAlert = false
@@ -70,7 +76,11 @@ struct WeeklyGoalsView: View {
         List {
             Section {
                 if filteredTasks.isEmpty {
-                    emptyRow
+                    if loadFailed {
+                        LoadFailedView(what: "your goals", retry: retry)
+                    } else {
+                        emptyRow
+                    }
                 } else {
                     ForEach(filteredTasks, id: \.id) { task in
                         goalRow(task)
@@ -102,7 +112,7 @@ struct WeeklyGoalsView: View {
         .sheet(item: $editor) { editor in
             switch editor {
             case .new:
-                WeeklyGoalEditor(existing: nil) { await addGoal($0) }
+                WeeklyGoalEditor(existing: nil, priority: selectedPriorityFilter ?? .medium) { await addGoal($0) }
             case .edit(let task):
                 WeeklyGoalEditor(existing: task) { await updateGoal($0, previous: task) }
             }
@@ -112,6 +122,21 @@ struct WeeklyGoalsView: View {
         }
         .confirmationDialog("Delete all your weekly goals?", isPresented: $confirmReset, titleVisibility: .visible) {
             Button("Delete All", role: .destructive, action: resetGoals)
+        }
+        .confirmationDialog("Delete \"\(confirmDelete?.name ?? "")\"?",
+                            isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } }),
+                            titleVisibility: .visible, presenting: confirmDelete) { task in
+            Button("Delete Goal", role: .destructive) { deleteGoal(task) }
+        } message: { _ in
+            Text("This can't be undone.")
+        }
+        .alert(GoalChatPost.title,
+               isPresented: Binding(get: { askingToPost != nil }, set: { if !$0 { askingToPost = nil } }),
+               presenting: askingToPost) { task in
+            Button("Not Now", role: .cancel) { setCompleted(task, true, share: false) }
+            Button("Post") { setCompleted(task, true, share: true) }
+        } message: { task in
+            Text(GoalChatPost.message(task.name))
         }
         .onAppear {
             openRequestedGoal()
@@ -178,7 +203,7 @@ struct WeeklyGoalsView: View {
             Image(systemName: "checklist")
                 .font(.title2)
                 .foregroundColor(PLColor.textSecondary)
-            Text(selectedPriorityFilter == nil ? "No goals yet" : "No \(selectedPriorityFilter!.rawValue.lowercased())-priority goals")
+            Text(selectedPriorityFilter == nil ? "No weekly goals yet" : "No \(selectedPriorityFilter!.rawValue.lowercased())-priority weekly goals")
                 .font(.headline)
             Text("Tap + to add one.")
                 .font(.subheadline)
@@ -248,12 +273,14 @@ struct WeeklyGoalsView: View {
                 .tint(.blue)
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-            Button(role: .destructive) { deleteGoal(task) } label: { Label("Delete", systemImage: "trash") }
+            // not role: .destructive, which slides the row away before the answer
+            Button { confirmDelete = task } label: { Label("Delete", systemImage: "trash") }
+                .tint(.red)
         }
         .contextMenu {
             Button { editor = .edit(task) } label: { Label("Edit", systemImage: "pencil") }
             Button { sharing = task } label: { Label("Share to Friends", systemImage: "person.2.fill") }
-            Button(role: .destructive) { deleteGoal(task) } label: { Label("Delete", systemImage: "trash") }
+            Button(role: .destructive) { confirmDelete = task } label: { Label("Delete", systemImage: "trash") }
         }
     }
 
@@ -283,6 +310,8 @@ struct WeeklyGoalsView: View {
             return false
         }
         tasks.append(goal)
+        // saved with another priority than the filter: show everything so the new goal doesn't vanish
+        if let filter = selectedPriorityFilter, filter != goal.priority { selectedPriorityFilter = nil }
         goalsChanged()
         Self.addCalendarEvent(for: goal, calendarVM: calendarVM)
         if detectGroceryKeywords(in: goal.name) {
@@ -324,14 +353,22 @@ struct WeeklyGoalsView: View {
     }
 
     private func toggleTaskCompletion(task: TaskItem) {
-        guard let index = tasks.firstIndex(where: { $0.id == task.id }) else { return }
-        let done = !tasks[index].isCompleted
+        guard let current = tasks.first(where: { $0.id == task.id }) else { return }
+        if current.isCompleted {
+            setCompleted(current, false, share: nil) // unchecking takes the Chat post back
+        } else {
+            askingToPost = current // checking off posts to Chat, so ask first
+        }
+    }
+
+    private func setCompleted(_ task: TaskItem, _ done: Bool, share: Bool?) {
+        guard let index = tasks.firstIndex(where: { $0.id == task.id }), tasks[index].isCompleted != done else { return }
         tasks[index].isCompleted = done
         // before the network call, so the widget updates even if the app is closed right away
         goalsChanged()
         Task {
             do {
-                try await GoalsAPI.setWeeklyCompleted(task.id, done)
+                try await GoalsAPI.setWeeklyCompleted(task.id, done, share: share)
             } catch {
                 AppBanner.report("update the goal", error)
                 if let i = tasks.firstIndex(where: { $0.id == task.id }) { // put the checkmark back

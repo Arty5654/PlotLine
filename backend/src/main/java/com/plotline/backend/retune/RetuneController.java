@@ -121,8 +121,7 @@ public class RetuneController {
         if (monthly.isEmpty()) return ResponseEntity.badRequest().body(Map.of("error", "Take the budget quiz first."));
         Map<String, Double> before = new LinkedHashMap<>(monthly);
         monthly.putAll(changes);
-        Map<String, Double> weekly = new LinkedHashMap<>();
-        monthly.forEach((c, v) -> weekly.put(c, v / 4.0)); // the same weekly split as saving the budget elsewhere
+        Map<String, Double> weekly = com.plotline.backend.plan.BudgetFiles.weeklyCopy(monthly);
         save(user, "monthly", monthly);
         save(user, "weekly", weekly);
         budgetChanges.record(user); // the next suggestions wait for a full month with this budget

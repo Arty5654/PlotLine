@@ -8,37 +8,58 @@
 import SwiftUI
 
 /// an action on an event waiting for the answer "this date, or every date?"
+/// (for an event that doesn't repeat, just "are you sure?")
 struct RepeatChoice: Identifiable {
     let id = UUID()
     let verb: String          // "Delete"
     let destructive: Bool
+    var repeating: Bool = true
+    var eventTitle: String = ""
     let perform: (CalendarViewModel.RepeatScope) -> Void
+
+    /// the dialog's title: which date(s) for a repeating event, otherwise which event
+    var dialogTitle: String {
+        if repeating { return "This is a repeating event." }
+        let name = eventTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? "\(verb) this event?" : "\(verb) \u{201C}\(name)\u{201D}?"
+    }
 }
 
 extension View {
     /// asks whether `choice` is for this date of a repeating event or all of them
     func repeatScopeDialog(_ choice: Binding<RepeatChoice?>) -> some View {
-        confirmationDialog("This is a repeating event.",
+        confirmationDialog(choice.wrappedValue?.dialogTitle ?? "",
                            isPresented: Binding(get: { choice.wrappedValue != nil },
                                                 set: { if !$0 { choice.wrappedValue = nil } }),
                            titleVisibility: .visible,
                            presenting: choice.wrappedValue) { c in
-            Button("\(c.verb) This Event Only", role: c.destructive ? .destructive : nil) { c.perform(.thisEvent) }
-            Button("\(c.verb) All Events", role: c.destructive ? .destructive : nil) { c.perform(.allEvents) }
+            if c.repeating {
+                Button("\(c.verb) This Event Only", role: c.destructive ? .destructive : nil) { c.perform(.thisEvent) }
+                Button("\(c.verb) All Events", role: c.destructive ? .destructive : nil) { c.perform(.allEvents) }
+            } else {
+                Button("\(c.verb) Event", role: c.destructive ? .destructive : nil) { c.perform(.allEvents) }
+            }
             Button("Cancel", role: .cancel) {}
+        } message: { c in
+            if !c.repeating && c.destructive { Text("This can\u{2019}t be undone.") }
         }
     }
 }
 
 extension CalendarViewModel {
-    /// Delete, asking first for a repeating event. Imported events are deleted in Apple/Google Calendar.
+    /// Delete, always asking first: which dates for a repeating event, otherwise just to confirm.
+    /// Imported events are deleted in Apple/Google Calendar.
     @MainActor
     func requestDelete(_ event: Event, ask: (RepeatChoice) -> Void) {
         guard event.importedFrom == nil else { return }
         if event.isRepeating {
-            ask(RepeatChoice(verb: "Delete", destructive: true) { [weak self] scope in self?.delete(event, scope: scope) })
+            ask(RepeatChoice(verb: "Delete", destructive: true, eventTitle: event.title) { [weak self] scope in
+                self?.delete(event, scope: scope)
+            })
         } else {
-            delete(event)
+            ask(RepeatChoice(verb: "Delete", destructive: true, repeating: false, eventTitle: event.title) { [weak self] _ in
+                self?.delete(event)
+            })
         }
     }
 

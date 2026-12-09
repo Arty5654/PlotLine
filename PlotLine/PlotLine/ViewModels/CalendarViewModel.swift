@@ -20,6 +20,10 @@ class CalendarViewModel: ObservableObject {
     @Published var displayMode: DisplayMode = .month
     /// what the calendar shows: each date of a repeating event is its own entry (see Recurrence.swift)
     @Published var events: [Event] = []
+    /// the last load of `events` failed, so "nothing today" may not be true
+    @Published var eventsLoadFailed = false
+    /// `events` has loaded at least once (until then "nothing today" isn't known yet)
+    @Published var eventsLoaded = false
     /// events as saved: a repeating event once, by id
     private(set) var seriesById: [String: Event] = [:]
 
@@ -81,13 +85,7 @@ class CalendarViewModel: ObservableObject {
 
     init() {
         appleCalendarConnected = AppleCalendar.isConnected(for: username)
-        Task {
-            await fetchEvents()
-            fetchAccessData()
-            fetchFriendCalendars()
-            syncGoogleCalendarIfConnected()
-            await MainActor.run { syncAppleCalendarIfConnected() }
-        }
+        // nothing loads here: the app starts before it knows who's signed in (see loadForSignedInUser)
     }
     
     // cal nav
@@ -183,6 +181,21 @@ class CalendarViewModel: ObservableObject {
     }
     
     
+    /// Everything the calendar shows, once someone is fully signed in. Used to run when the app started,
+    /// before sign-in was settled: after a reinstall that asked for "Guest"'s calendar and showed
+    /// "Couldn't load your calendar" with nothing loaded until the next launch.
+    @MainActor
+    func loadForSignedInUser() {
+        appleCalendarConnected = AppleCalendar.isConnected(for: username)
+        Task {
+            await reloadEvents()
+            fetchAccessData()
+            fetchFriendCalendars()
+            syncGoogleCalendarIfConnected()
+            syncAppleCalendarIfConnected()
+        }
+    }
+
     // fetch all for username; quiet for refreshes the person didn't ask for (e.g. reopening the app)
     @MainActor
     func fetchEvents(quiet: Bool = false) {
@@ -197,9 +210,12 @@ class CalendarViewModel: ObservableObject {
             let expanded = expandRecurringEvents(fetched)
             
             self.events = expanded
+            self.eventsLoadFailed = false
+            self.eventsLoaded = true
             
             print("Fetched \(fetched.count) event(s) for user: \(username) and there are \(expanded.count) including recurrences")
         } catch {
+            if !AppBanner.isCancellation(error) { eventsLoadFailed = true }
             if quiet {
                 print("Error fetching events: \(error)")
             } else {
@@ -299,7 +315,9 @@ class CalendarViewModel: ObservableObject {
     @MainActor
     func deleteEvent(_ eventID: String) {
         EventReminders.cancel(eventId: eventID, series: true) // a deleted event kept sending its reminders
-        events.removeAll { $0.seriesKey == eventID }
+        // dates changed on their own go too (the server deletes them with the series)
+        for detached in events where detached.detachedFrom == eventID { EventReminders.cancel(eventId: detached.id) }
+        events.removeAll { $0.seriesKey == eventID || $0.detachedFrom == eventID }
         Task {
             do {
                 try await CalendarAPI.deleteEvent(eventID, username: username)
@@ -357,6 +375,7 @@ class CalendarViewModel: ObservableObject {
             single.excludedDates = []
             single.seriesId = nil
             single.occurrenceStart = nil
+            single.detachedFrom = series.id // so "Delete All Events" deletes it too
             // the new one-off event gets the reminders picked for it (or the series' ones)
             EventReminders.set(reminders ?? EventReminders.saved(for: original), forKey: single.id)
             EventReminders.cancel(eventId: original.id)
@@ -410,6 +429,7 @@ class CalendarViewModel: ObservableObject {
         copy.excludedDates = []
         copy.seriesId = nil
         copy.occurrenceStart = nil
+        copy.detachedFrom = nil // a copy is its own event
         copy.invitedFriends = []
         copy.inviteStatuses = [:]
         copy.status = "approved"
@@ -418,6 +438,7 @@ class CalendarViewModel: ObservableObject {
         Task {
             do {
                 _ = try await CalendarAPI.createEvent(copy, username: username)
+                AppBanner.confirm("Duplicated \"\(event.title)\" to \(start.formatted(.dateTime.month(.abbreviated).day()))")
             } catch {
                 AppBanner.report("duplicate the event", error, retry: { [weak self] in self?.duplicate(event, start: start) })
             }

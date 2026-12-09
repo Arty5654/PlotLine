@@ -23,6 +23,10 @@ jobs:
         env:
           CRON_TOKEN: ${{ secrets.CRON_TOKEN }}
         run: |
+          if [ -z "$CRON_TOKEN" ]; then
+            echo "::error::The CRON_TOKEN repository secret is missing. Add it under Settings > Secrets and variables > Actions, with the same value as the server's CRON_TOKEN (fly secrets)."
+            exit 1
+          fi
           curl --fail --silent --show-error --max-time 120 --retry 2 --retry-delay 10 \
             -X POST -H "X-Cron-Token: $CRON_TOKEN" \
             https://backend-small-dream-2434.fly.dev/internal/weekly-recap

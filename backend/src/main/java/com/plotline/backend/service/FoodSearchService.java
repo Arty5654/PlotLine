@@ -86,26 +86,76 @@ public class FoodSearchService {
             if (overlap < 0.5) continue;
             // USDA names generic foods "Beef, ground, ..." / "Rice, white, ...": the food comes first
             // (for a food filed under a group, either the group or the food counts: "fish" or "salmon")
-            boolean startsWithIt = false, exactHead = false;
+            boolean startsWithIt = false, exactHead = false, plainHead = false;
             for (String head : List.of(description.split(",")[0].strip(), head(description))) {
                 Set<String> firstWord = UsdaFoods.tokens(head.split(" ")[0]);
                 startsWithIt |= !firstWord.isEmpty() && wanted.containsAll(firstWord);
                 // ...and best of all, the food itself before any detail ("Rice, white, cooked" for "rice",
                 // not "Rice dressing"; "Chicken breast, grilled" for "chicken breast")
                 exactHead |= UsdaFoods.tokens(head).equals(wanted);
+                // ...or at least a food named with nothing you didn't type ("Rice, cooked" for "rice cooked",
+                // before "Rice noodles, cooked")
+                Set<String> headWords = UsdaFoods.tokens(head);
+                plainHead |= !headWords.isEmpty() && wanted.containsAll(headWords);
             }
             long extra = words.stream().filter(w -> !wanted.contains(w) && !GROUPS.contains(w)).count();
+            // made a way you didn't ask for: "chicken breast cooked" isn't breaded tenders from the microwave
+            long madeOtherwise = words.stream().filter(w -> PREPARED.contains(w) && !wanted.contains(w)).count();
             // every word you typed is worth more than all the bonuses together
-            double score = overlap * 20 + (startsWithIt ? 5 : 0) + (exactHead ? 4 : 0)
-                    - Math.min(extra, 10) * 0.3 - rank * 0.01;
+            double score = overlap * 20 + (startsWithIt ? 5 : 0) + (exactHead ? 4 : 0) + (plainHead ? 2 : 0)
+                    - Math.min(extra, 10) * 0.3 - madeOtherwise * 1.5 - rank * 0.01;
 
             scored.add(new Scored(generic(food, description, per100), score));
         }
+        List<Map<String, Object>> foodsFound = scored.stream().map(Scored::food).toList();
+        borrowPortions(foodsFound);
         return scored.stream()
                 .sorted(Comparator.comparingDouble(Scored::score).reversed())
                 .limit(GENERIC_RESULTS)
                 .map(Scored::food)
                 .toList();
+    }
+
+    /** ways a food is made that change it a lot, after tokens() ("breaded", "battered", "sauce") */
+    static final Set<String> PREPARED = Set.of("breaded", "batter", "battered", "coated", "fried", "microwaved", "sauce",
+            "glazed", "honey", "candied", "frosted", "sweetened", "creamed", "gravy", "stuffed", "dipped");
+
+    /** a food as it comes: Foundation foods often leave this out ("Eggs, Grade A, Large, egg whole") */
+    static final Set<String> AS_IT_COMES = Set.of("raw", "fresh", "uncooked");
+    /** words that only say which one or what size, not how it's made */
+    static final Set<String> SIZE_OR_GRADE = Set.of("grade", "aa", "large", "medium", "small", "extra", "jumbo", "whole", "organic");
+
+    /**
+     * USDA's search sends household portions only for its survey foods: "Banana, raw" has "1 banana" and
+     * "1 cup", but "Bananas, raw" (SR Legacy) and "Bananas, overripe, raw" (Foundation) come with none, so
+     * picking them left only g / oz / lb. A food without portions takes those of the same food in the
+     * results: the same name, described with no word it doesn't have ("Banana, raw" for "Bananas, overripe,
+     * raw", not "Banana, baked"); the most specific one if there are several. A food that doesn't say how
+     * it's made is as it comes, so "Eggs, Grade A, Large, egg whole" takes "1 egg" from "Egg, whole, raw".
+     */
+    @SuppressWarnings("unchecked")
+    static void borrowPortions(List<Map<String, Object>> foods) {
+        for (Map<String, Object> food : foods) {
+            if (!((List<Object>) food.get("portions")).isEmpty()) continue;
+            String name = (String) food.get("name");
+            Set<String> words = UsdaFoods.tokens(name), head = UsdaFoods.tokens(head(name));
+            if (head.isEmpty()) continue;
+            Map<String, Object> donor = null;
+            int donorWords = -1;
+            for (Map<String, Object> other : foods) {
+                if (other == food || ((List<Object>) other.get("portions")).isEmpty()) continue;
+                String otherName = (String) other.get("name");
+                Set<String> otherWords = new HashSet<>(UsdaFoods.tokens(otherName));
+                // "raw" left unsaid counts when the rest only says which one ("Grade A, Large"), not
+                // when it's made into something else ("dehydrated, or banana powder")
+                Set<String> rest = new HashSet<>(words);
+                rest.removeAll(otherWords);
+                if (SIZE_OR_GRADE.containsAll(rest)) otherWords.removeIf(w -> AS_IT_COMES.contains(w) && !words.contains(w));
+                if (!UsdaFoods.tokens(head(otherName)).equals(head) || !words.containsAll(otherWords)) continue;
+                if (otherWords.size() > donorWords) { donor = other; donorWords = otherWords.size(); }
+            }
+            if (donor != null) food.put("portions", donor.get("portions"));
+        }
     }
 
     /** groups USDA files foods under, ahead of the food itself ("Fish, salmon, raw", "Nuts, almonds") */
@@ -123,14 +173,59 @@ public class FoodSearchService {
     }
 
     private static Map<String, Object> generic(JsonNode food, String description, Nutrition per100) {
-        List<Map<String, Object>> portions = new ArrayList<>();
-        for (JsonNode measure : food.path("foodMeasures")) {
+        List<Map<String, Object>> portions = genericPortions(food.path("foodMeasures"));
+        for (Map<String, Object> p : portions) p.put("label", withNoun((String) p.get("label"), description));
+        return item("usda-" + food.path("fdcId").asText(), description, null, "generic", per100, portions);
+    }
+
+    /** "1 small" says nothing on its own: "1 small tortilla" (from "Tortilla, flour") */
+    static String withNoun(String label, String description) {
+        if (!label.matches("(?i)1 (small|medium|large|extra large|jumbo|regular)")) return label;
+        String noun = head(description).strip().toLowerCase(Locale.ROOT);
+        if (noun.isEmpty()) return label;
+        int last = noun.lastIndexOf(' ') + 1;
+        String word = noun.substring(last);
+        if (word.endsWith("oes")) word = word.substring(0, word.length() - 2);           // tomatoes → tomato
+        else if (word.endsWith("ies")) word = word.substring(0, word.length() - 1);      // cookies → cookie
+        else if (word.length() > 3 && word.endsWith("s") && !word.endsWith("ss")) word = word.substring(0, word.length() - 1);
+        return label + " " + noun.substring(0, last) + word;
+    }
+
+    /**
+     * The food's household portions, the one people usually eat first (the app starts there). USDA's own
+     * order isn't that ("Apple, raw" lists "1 small" first). Its "Quantity not specified" weight is: it's
+     * the amount people report eating when they don't say how much (200 g for an apple, which is
+     * "1 medium"; 120 g for chicken breast, "1 breast"). So the portion that weighs about that goes first,
+     * then the rest in USDA's order. With no such portion, USDA's order stands. "Quantity not specified"
+     * itself and the "Guideline amount per ..." helpers aren't portions anyone picks.
+     */
+    static List<Map<String, Object>> genericPortions(JsonNode measures) {
+        record Measure(String label, double grams, int rank) { }
+        List<Measure> named = new ArrayList<>();
+        double typical = 0;
+        int i = 0;
+        for (JsonNode measure : measures) {
+            i++;
             String label = measure.path("disseminationText").asText("").strip();
             double grams = measure.path("gramWeight").asDouble(0);
-            if (label.isEmpty() || grams <= 0 || label.equalsIgnoreCase("Quantity not specified")) continue;
-            if (portions.stream().noneMatch(p -> p.get("label").equals(label))) portions.add(portion(label, grams));
+            if (label.isEmpty() || grams <= 0) continue;
+            if (label.equalsIgnoreCase("Quantity not specified")) { typical = grams; continue; }
+            if (label.toLowerCase(Locale.ROOT).startsWith("guideline amount")) continue;
+            if (named.stream().anyMatch(m -> m.label().equals(label))) continue;
+            // no rank: after the ranked ones, in the order given
+            named.add(new Measure(label, grams, measure.path("rank").asInt(1000 + i)));
         }
-        return item("usda-" + food.path("fdcId").asText(), description, null, "generic", per100, portions);
+        named.sort(Comparator.comparingInt(Measure::rank));
+        if (typical > 0) {
+            double target = typical;
+            named.stream()
+                    .filter(m -> Math.abs(m.grams() - target) <= target * 0.1)
+                    .min(Comparator.comparingDouble(m -> Math.abs(m.grams() - target))) // ties: USDA's order
+                    .ifPresent(usual -> { named.remove(usual); named.add(0, usual); });
+        }
+        List<Map<String, Object>> portions = new ArrayList<>();
+        for (Measure m : named) portions.add(portion(m.label(), m.grams()));
+        return portions;
     }
 
     // ── branded ────────────────────────────────────────────────────────────

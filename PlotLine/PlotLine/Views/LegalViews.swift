@@ -7,7 +7,7 @@
 //  The pages themselves are served by the backend (/terms, /privacy).
 //
 import SwiftUI
-import SafariServices
+import WebKit
 
 enum LegalPage: String, Identifiable {
     case terms, privacy
@@ -19,15 +19,92 @@ enum LegalPage: String, Identifiable {
     }
 }
 
-// in-app browser sheet for the legal pages
-struct SafariView: UIViewControllerRepresentable {
-    let url: URL
+// The legal page in a sheet. The pages come from the backend and take a few seconds to load, which
+// showed as a blank white sheet, so this shows a spinner until the page is in, and a retry if it fails.
+struct LegalPageSheet: View {
+    let page: LegalPage
+    @SwiftUI.Environment(\.dismiss) private var dismiss
+    @State private var state: LegalWebView.LoadState = .loading
+    @State private var attempt = 0
 
-    func makeUIViewController(context: Context) -> SFSafariViewController {
-        SFSafariViewController(url: url)
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                LegalWebView(url: page.url, attempt: attempt, state: $state)
+                    .opacity(state == .loaded ? 1 : 0)
+                switch state {
+                case .loading:
+                    ProgressView("Loading…")
+                case .failed:
+                    VStack(spacing: PLSpacing.md) {
+                        Text("This page didn't load. Check your connection and try again.")
+                            .multilineTextAlignment(.center)
+                            .foregroundColor(PLColor.textSecondary)
+                        Button("Try Again") { state = .loading; attempt += 1 }
+                            .buttonStyle(.borderedProminent)
+                    }
+                    .padding()
+                case .loaded:
+                    EmptyView()
+                }
+            }
+            .navigationTitle(page == .terms ? "Terms of Service" : "Privacy Policy")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+        }
+    }
+}
+
+struct LegalWebView: UIViewRepresentable {
+    enum LoadState { case loading, loaded, failed }
+
+    let url: URL
+    /// bumped by Try Again to load the page again
+    let attempt: Int
+    @Binding var state: LoadState
+
+    func makeCoordinator() -> Coordinator { Coordinator(state: $state) }
+
+    func makeUIView(context: Context) -> WKWebView {
+        let web = WKWebView()
+        web.navigationDelegate = context.coordinator
+        web.load(URLRequest(url: url))
+        context.coordinator.loadedAttempt = attempt
+        return web
     }
 
-    func updateUIViewController(_ controller: SFSafariViewController, context: Context) {}
+    func updateUIView(_ web: WKWebView, context: Context) {
+        context.coordinator.state = $state
+        if context.coordinator.loadedAttempt != attempt {
+            context.coordinator.loadedAttempt = attempt
+            web.load(URLRequest(url: url))
+        }
+    }
+
+    final class Coordinator: NSObject, WKNavigationDelegate {
+        var state: Binding<LoadState>
+        var loadedAttempt = 0
+        init(state: Binding<LoadState>) { self.state = state }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { state.wrappedValue = .loaded }
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { state.wrappedValue = .failed }
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            state.wrappedValue = .failed
+        }
+
+        // links on the page (an email address, another site) open outside the app
+        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                     decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+            if action.navigationType == .linkActivated, let link = action.request.url {
+                UIApplication.shared.open(link)
+                decisionHandler(.cancel)
+            } else {
+                decisionHandler(.allow)
+            }
+        }
+    }
 }
 
 extension View {
@@ -42,7 +119,7 @@ extension View {
                 return .systemAction
             })
             .sheet(item: page) { page in
-                SafariView(url: page.url).ignoresSafeArea()
+                LegalPageSheet(page: page)
             }
     }
 }

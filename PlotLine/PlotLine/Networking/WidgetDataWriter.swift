@@ -259,7 +259,7 @@ enum WidgetDataWriter {
                     else if let s = obj["monthlyNet"] as? String, let v = Double(s) { monthlyBudget = v }
                 }
                 writeFinancial(period: "monthly", totalSpent: monthlySpent, totalBudget: monthlyBudget)
-                writeFinancial(period: "weekly",  totalSpent: weeklySpent,  totalBudget: monthlyBudget > 0 ? monthlyBudget / 4.0 : 0)
+                writeFinancial(period: "weekly",  totalSpent: weeklySpent,  totalBudget: monthlyBudget > 0 ? monthlyBudget * 12.0 / 52.0 : 0) // the same weekly budget as the dashboard
                 reloadWidgets()
             }.resume()
         }.resume()

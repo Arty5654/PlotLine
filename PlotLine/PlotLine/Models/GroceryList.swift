@@ -69,4 +69,12 @@ struct GroceryItem: Identifiable, Codable, Equatable {
     var store: String?
     var notes: String?
     var checkedBy: String?   // Username of who checked it off (shared lists)
+
+    /// the same item ticked the other way, as the server records it (who checked it, or no one)
+    func toggled(by user: String) -> GroceryItem {
+        var item = self
+        item.checked.toggle()
+        item.checkedBy = item.checked ? user : nil
+        return item
+    }
 }

@@ -24,8 +24,9 @@ struct LongTermGoalEditor: View {
     @State private var newStep = ""
     @State private var isSaving = false
     @FocusState private var focus: Field?
+    @State private var newStepFocus: Bool? // "Add a step" is a UIKit field, so it has its own focus
 
-    private enum Field: Hashable { case title, newStep, step(UUID) }
+    private enum Field: Hashable { case title, step(UUID) }
 
     /// the step being renamed; the others are plain text so press-and-hold drags them
     @State private var renaming: UUID?
@@ -47,8 +48,17 @@ struct LongTermGoalEditor: View {
         NavigationStack {
             List { // a List (not Form) so press-and-hold drags steps
                 Section {
-                    TextField("What's the goal?", text: $title)
+                    // wraps as you type: a long title was cut to "…" on one line (demo 2026-12-08)
+                    TextField("What's the goal?", text: $title, axis: .vertical)
+                        .lineLimit(1...4)
+                        .submitLabel(.done)
                         .focused($focus, equals: .title)
+                        // Return ends the title (a wrapping field would otherwise add a new line)
+                        .onChange(of: title) { _, new in
+                            guard new.contains("\n") else { return }
+                            title = new.replacingOccurrences(of: "\n", with: "")
+                            focus = nil
+                        }
                     Toggle("Target date", isOn: $hasTarget.animation())
                     if hasTarget {
                         DatePicker("Date", selection: $target, displayedComponents: .date)
@@ -93,17 +103,21 @@ struct LongTermGoalEditor: View {
                     .onMove { steps.move(fromOffsets: $0, toOffset: $1) } // press and hold, then drag
 
                     HStack {
-                        TextField("Add a step", text: $newStep)
-                            .focused($focus, equals: .newStep)
-                            .submitLabel(.next)
-                            .onSubmit(addStep)
+                        // UIKit-backed: Return adds the step without dropping the keyboard, so keys
+                        // typed straight after it land in the field instead of being lost
+                        ChainedTextField(placeholder: "Add a step", text: $newStep,
+                                         focus: $newStepFocus, field: true,
+                                         capitalization: .sentences, autocorrect: true,
+                                         returnKey: .next, keepsFocusOnReturn: true, onSubmit: addStep)
                         Button(action: addStep) {
                             Image(systemName: "plus.circle.fill")
                                 .font(.title3)
                         }
+                        .buttonStyle(.borderless) // its own tap target, not the whole row
                         .disabled(newStep.trimmingCharacters(in: .whitespaces).isEmpty)
                         .accessibilityLabel("Add step")
                     }
+
                 } header: {
                     Text("Steps")
                 } footer: {
@@ -141,7 +155,7 @@ struct LongTermGoalEditor: View {
         guard !name.isEmpty else { return }
         steps.append(LongTermStep(id: UUID(), name: name, isCompleted: false))
         newStep = ""
-        focus = .newStep
+        newStepFocus = true
     }
 
     private func save() {

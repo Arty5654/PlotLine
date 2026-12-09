@@ -2,7 +2,8 @@
 //  TrophyAlerts.swift
 //  PlotLine
 //
-//  "Trophy earned! Gold · Meal Prepper" slides in at the top of whatever screen you're on.
+//  "Trophy earned! Gold · Meal Prepper" slides in under the navigation bar of whatever screen you're on
+//  (never over a sheet or alert: it waits for them to close).
 //
 //  Most trophies are awarded by the server as a side effect (making a grocery list, saving a goal,
 //  analyzing a food photo), so the app compares trophy levels with the last ones it saw: after
@@ -96,8 +97,25 @@ final class TrophyAlerts: ObservableObject {
 
     // MARK: - Showing
 
+    /// a trophy waiting for a sheet or alert to close
+    private var waitTask: Task<Void, Never>?
+
     private func showNext() {
-        guard !queue.isEmpty else { return }
+        guard !queue.isEmpty, waitTask == nil else { return }
+        // not over a sheet, alert or confirmation: it would cover their buttons. It waits until they close.
+        if let scene = Self.activeScene, Self.modalIsUp(in: scene) {
+            waitTask = Task {
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(1))
+                    guard UIApplication.shared.applicationState == .active,
+                          let scene = Self.activeScene, !Self.modalIsUp(in: scene) else { continue }
+                    break
+                }
+                waitTask = nil
+                if !Task.isCancelled, current == nil { showNext() }
+            }
+            return
+        }
         let award = queue.removeFirst()
         installWindow()
         withAnimation(.spring(response: 0.45, dampingFraction: 0.75)) { current = award }
@@ -106,7 +124,12 @@ final class TrophyAlerts: ObservableObject {
                              argument: "Trophy earned: \(Trophy.levelName(award.level)) \(award.name)")
         hideTask?.cancel()
         hideTask = Task {
-            try? await Task.sleep(for: .seconds(4.5))
+            // 4.5 s, or sooner if a sheet or alert opens over the screen (the card would sit on its buttons)
+            for _ in 0..<18 {
+                try? await Task.sleep(for: .milliseconds(250))
+                guard !Task.isCancelled else { return }
+                if let scene = Self.activeScene, Self.modalIsUp(in: scene) { break }
+            }
             guard !Task.isCancelled else { return }
             dismiss()
         }
@@ -129,14 +152,62 @@ final class TrophyAlerts: ObservableObject {
         }
     }
 
-    // a window just tall enough for the card, above sheets and alerts, so the rest of the screen keeps working
+    private static var activeScene: UIWindowScene? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        return scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first
+    }
+
+    /// the app's own window (not this card's)
+    private static func appWindow(in scene: UIWindowScene) -> UIWindow? {
+        scene.windows.first(where: \.isKeyWindow) ?? scene.windows.first(where: { !($0 is PassThroughWindow) })
+    }
+
+    /// a sheet, alert or confirmation dialog is open (full-screen covers like the lock screen don't count)
+    private static func modalIsUp(in scene: UIWindowScene) -> Bool {
+        var presented = appWindow(in: scene)?.rootViewController?.presentedViewController
+        while let controller = presented {
+            if covers(style: controller.modalPresentationStyle, isAlert: controller is UIAlertController) { return true }
+            presented = controller.presentedViewController
+        }
+        return false
+    }
+
+    /// whether a presented screen of this kind should hold the trophy card back
+    nonisolated static func covers(style: UIModalPresentationStyle, isAlert: Bool) -> Bool {
+        isAlert || !(style == .fullScreen || style == .overFullScreen)
+    }
+
+    /// the bottom of the navigation bar on screen, if there is one near the top
+    private static func navigationBarBottom(in window: UIWindow) -> CGFloat? {
+        var top = window.rootViewController
+        while let presented = top?.presentedViewController { top = presented }
+        guard let root = top?.view else { return nil }
+        var bottom: CGFloat?
+        func visit(_ view: UIView) {
+            if let bar = view as? UINavigationBar, bar.alpha > 0.01 {
+                let frame = bar.convert(bar.bounds, to: nil)
+                if frame.minY < 200, frame.height > 0 { bottom = max(bottom ?? 0, frame.maxY) }
+            }
+            for sub in view.subviews where !sub.isHidden { visit(sub) }
+        }
+        visit(root)
+        return bottom
+    }
+
+    /// where the card's window starts: under the navigation bar, so Back and the toolbar buttons stay
+    /// visible and tappable; without a bar, under the status bar
+    nonisolated static func cardTop(navigationBarBottom: CGFloat?, safeAreaTop: CGFloat) -> CGFloat {
+        guard let navigationBarBottom, navigationBarBottom > safeAreaTop else { return safeAreaTop }
+        return navigationBarBottom + 4
+    }
+
+    // a window just tall enough for the card, above other windows, so the rest of the screen keeps working
     private func installWindow() {
-        guard let scene = UIApplication.shared.connectedScenes
-            .compactMap({ $0 as? UIWindowScene })
-            .first(where: { $0.activationState == .foregroundActive }) ?? UIApplication.shared.connectedScenes.first as? UIWindowScene
-        else { return }
-        let topInset = scene.windows.first(where: \.isKeyWindow)?.safeAreaInsets.top ?? 47
-        let frame = CGRect(x: 0, y: 0, width: scene.screen.bounds.width, height: topInset + 120)
+        guard let scene = Self.activeScene else { return }
+        let appWindow = Self.appWindow(in: scene)
+        let safeTop = appWindow?.safeAreaInsets.top ?? 47
+        let top = Self.cardTop(navigationBarBottom: appWindow.flatMap(Self.navigationBarBottom), safeAreaTop: safeTop)
+        let frame = CGRect(x: 0, y: top, width: scene.screen.bounds.width, height: 120)
 
         if window == nil || window?.windowScene !== scene {
             let cardWindow = PassThroughWindow(windowScene: scene)
@@ -213,7 +284,10 @@ struct TrophyAlertView: View {
             Spacer(minLength: 0)
         }
         .frame(maxWidth: 600)
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        // the window already sits under the navigation bar: the status bar's safe area would push the card
+        // ~50 points further down inside it
+        .ignoresSafeArea()
     }
 
     private func card(_ award: TrophyAlerts.Award) -> some View {

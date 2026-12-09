@@ -58,11 +58,11 @@ class AffordFeatureTest extends FeatureTestBase {
         User me = withBudget();
         JsonNode saved = ok(postJson(me, "/api/afford/" + me.name() + "/save-for-it", Map.of("item", "Laptop", "price", 1200,
                 "cuts", List.of("Eating Out", "Entertainment"))));
-        // cuts $105 + $35, then Savings $200, then $100 unassigned: $440 a month, 3 months
+        // cuts $100 (Eating Out, only what's needed: $1,200 / 3 - $300) + $35, then Savings $200, then $100 unassigned
         assertThat(saved.get("monthly").asDouble()).isEqualTo(400.0);
         JsonNode budget = budget(me);
         assertThat(budget.get("Savings - Laptop").asDouble()).isEqualTo(400.0);
-        assertThat(budget.get("Eating Out").asDouble()).isEqualTo(195.0);
+        assertThat(budget.get("Eating Out").asDouble()).isEqualTo(200.0);
         assertThat(budget.get("Entertainment").asDouble()).isEqualTo(65.0);
         assertThat(budget.has("Savings")).isFalse();                       // then all $200 of Savings, then $60 unassigned
         JsonNode plan = ok(getAs(me, "/api/plan/{u}", me.name()));
@@ -80,7 +80,7 @@ class AffordFeatureTest extends FeatureTestBase {
         assertThat(budget.get("Eating Out").asDouble()).isEqualTo(300.0);
         assertThat(budget.get("Entertainment").asDouble()).isEqualTo(100.0);
         assertThat(budget.has("Savings - Laptop")).isFalse();
-        assertThat(budget.get("Savings").asDouble()).isEqualTo(260.0);
+        assertThat(budget.get("Savings").asDouble()).isEqualTo(265.0);
     }
 
     @Test
@@ -122,7 +122,7 @@ class AffordFeatureTest extends FeatureTestBase {
         String goalId = saved.get("goal").get("id").asText();
         JsonNode plan = ok(getAs(me, "/api/plan/{u}", me.name()));
         assertThat(plan.get("wishlist").get(0).get("goalId").asText()).isEqualTo(goalId);
-        assertThat(budget(me).get("Eating Out").asDouble()).isEqualTo(195.0);
+        assertThat(budget(me).get("Eating Out").asDouble()).isEqualTo(200.0);
 
         // bought: $1,200 to Shopping... there's no Shopping line, so the first want line (Eating Out)
         JsonNode bought = ok(postJson(me, "/api/afford/" + me.name() + "/bought", Map.of("goalId", goalId, "wishlistId", "W1")));

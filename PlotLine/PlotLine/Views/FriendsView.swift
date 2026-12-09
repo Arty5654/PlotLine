@@ -12,6 +12,7 @@ struct FriendsView: View {
                 // requests first: they're waiting on you
                 PendingRequestsSection(
                     pendingRequests: viewModel.pendingRequests,
+                    loaded: viewModel.loaded,
                     currentUsername: currentUsername,
                     onSelect: { selectedUsername = $0 },
                     onAccept: { sender in
@@ -28,7 +29,7 @@ struct FriendsView: View {
                     }
                 )
 
-                FriendsListSection(friends: viewModel.friends) { friend in
+                FriendsListSection(friends: viewModel.friends, loaded: viewModel.loaded, failed: viewModel.loadFailed) { friend in
                     selectedUsername = friend
                 }
             }
@@ -74,6 +75,9 @@ struct FriendsView: View {
         .sheet(item: $selectedUsername) { friend in
             NavigationStack {
                 FriendProfileView(username: friend)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) { Button("Close") { selectedUsername = nil } }
+                    }
             }
             .environmentObject(viewModel)
         }
@@ -87,6 +91,9 @@ struct FriendsView: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .plotlineFriendsChanged)) { _ in
+            Task { await viewModel.refreshQuietly(for: currentUsername) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
             Task { await viewModel.refreshQuietly(for: currentUsername) }
         }
         .alert(isPresented: Binding<Bool>(

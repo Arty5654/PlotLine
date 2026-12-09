@@ -106,20 +106,29 @@ struct FriendProfilePicture: View {
                 AsyncImage(url: url) { phase in
                     if let image = phase.image {
                         image.resizable().scaledToFill()
-                    } else if phase.error != nil {
-                        Circle().fill(Color.red.opacity(0.3))
                     } else {
-                        ProgressView()
+                        placeholder
                     }
                 }
             } else {
-                Circle()
-                    .fill(Color.gray.opacity(0.3))
+                placeholder
             }
         }
         .clipShape(Circle())
         .onAppear {
             fetchProfilePic(for: username)
+        }
+    }
+
+    // the same as the big photo on Profile and a friend's profile (not a gray, red or spinning circle)
+    private var placeholder: some View {
+        ZStack {
+            PLColor.surface
+            Image(systemName: "person.fill")
+                .resizable()
+                .scaledToFit()
+                .foregroundColor(Color(.tertiaryLabel))
+                .scaleEffect(0.5)
         }
     }
 

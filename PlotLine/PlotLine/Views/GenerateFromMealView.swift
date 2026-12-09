@@ -14,7 +14,9 @@ struct GenerateFromMealView: View {
     @Environment(\.presentationMode) var presentationMode
     @State private var mealName: String = ""
     @State private var isGenerating: Bool = false
+    @State private var generationStarted: Date?
     @State private var errorMessage: String? = nil
+    @State private var errorTitle = "Couldn't Make the List"
     @State private var showError: Bool = false
     @State private var dietaryMessage: String? = nil
     @State private var showDietaryInfo: Bool = false
@@ -92,6 +94,18 @@ struct GenerateFromMealView: View {
                     .disabled(disabled)
                     .opacity(disabled ? 0.6 : 1)
 
+                    // it takes 10–20 s: say what it's on, so it doesn't look stuck
+                    if isGenerating, let started = generationStarted {
+                        TimelineView(.periodic(from: started, by: 1)) { context in
+                            Text(MealGenerationProgress.step(after: context.date.timeIntervalSince(started)))
+                                .font(.footnote)
+                                .foregroundColor(PLColor.textSecondary)
+                                .frame(maxWidth: .infinity)
+                                .contentTransition(.opacity)
+                                .animation(.default, value: MealGenerationProgress.step(after: context.date.timeIntervalSince(started)))
+                        }
+                    }
+
                     // Info caption: dietary preferences + budget
                     VStack(alignment: .leading, spacing: PLSpacing.sm) {
                         if dietaryRestrictions != nil {
@@ -154,7 +168,7 @@ struct GenerateFromMealView: View {
             }
             .alert(isPresented: $showError) {
                 Alert(
-                    title: Text("Error"),
+                    title: Text(errorTitle),
                     message: Text(errorMessage ?? "An unknown error occurred."),
                     dismissButton: .default(Text("OK"))
                 )
@@ -216,6 +230,7 @@ struct GenerateFromMealView: View {
         guard !mealName.isEmpty else { return }
 
         isGenerating = true
+        generationStarted = Date()
 
         Task {
             do {
@@ -259,6 +274,7 @@ struct GenerateFromMealView: View {
             } catch {
                 DispatchQueue.main.async {
                     isGenerating = false
+                    errorTitle = AILimitError.alertTitle(for: error, otherwise: "Couldn't Make the List")
                     errorMessage = error.localizedDescription
                     showError = true
                 }
@@ -269,4 +285,16 @@ struct GenerateFromMealView: View {
 
 #Preview {
     GenerateFromMealView(onGroceryListCreated: {})
+}
+
+/// What the meal generator says while it works (it takes 10–20 s), by seconds since the tap.
+enum MealGenerationProgress {
+    nonisolated static func step(after seconds: TimeInterval) -> String {
+        switch seconds {
+        case ..<4: return "Working out the recipe…"
+        case ..<9: return "Listing the ingredients…"
+        case ..<15: return "Pricing your groceries…"
+        default: return "Almost done…"
+        }
+    }
 }

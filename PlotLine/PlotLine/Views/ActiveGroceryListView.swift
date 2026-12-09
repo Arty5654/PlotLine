@@ -21,16 +21,18 @@ private struct GroceryActionBar: View {
             HStack(spacing: PLSpacing.sm) {
                 Button(action: onCreateTapped) {
                     Label("New List", systemImage: "plus.circle.fill")
-                        .frame(maxWidth: .infinity)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .buttonStyle(PrimaryButton(color: PLColor.success))
 
                 Button(action: onMealTapped) {
                     Label("From Meal", systemImage: "fork.knife")
-                        .frame(maxWidth: .infinity)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .buttonStyle(PrimaryButton(color: .blue))
             }
+            // the two icons differ in height: both buttons take the taller one's
+            .fixedSize(horizontal: false, vertical: true)
 
             Button(action: onPrefsTapped) {
                 HStack(spacing: 6) {
@@ -89,10 +91,12 @@ private struct GroceryListRows: View {
     let lists: [GroceryList]
     let adaptiveTextColor: Color
     var onArchive: (GroceryList) -> Void
+    /// a new list's "~$" shows without opening it (demo 2026-12-08)
+    @ObservedObject private var estimator = GroceryPriceEstimator.shared
 
     var body: some View {
         ForEach(lists) { groceryList in
-            let estimate = UserDefaults.standard.double(forKey: "estimate-\(groceryList.id.uuidString)")
+            let estimate = estimator.total(for: groceryList.id)
             NavigationLink(destination: GroceryListDetailView(groceryList: groceryList)) {
                 HStack(spacing: PLSpacing.md) {
                     VStack(alignment: .leading, spacing: 4) {
@@ -102,7 +106,12 @@ private struct GroceryListRows: View {
                                 .foregroundColor(PLColor.textPrimary)
                                 .lineLimit(1)
                             if estimate > 0 {
-                                Text("(~$\(estimate, specifier: "%.2f"))")
+                                Text("(~$\(estimate, specifier: "%.2f")\(estimator.isEstimating(listId: groceryList.id) ? " so far" : ""))")
+                                    .font(.caption)
+                                    .foregroundColor(PLColor.textSecondary)
+                                    .lineLimit(1)
+                            } else if estimator.isEstimating(listId: groceryList.id) {
+                                Text("(estimating…)")
                                     .font(.caption)
                                     .foregroundColor(PLColor.textSecondary)
                                     .lineLimit(1)
@@ -163,6 +172,8 @@ struct ActiveGroceryListView: View {
     @State private var newGroceryListName: String = ""
     @State private var username: String? = UserDefaults.standard.string(forKey: "loggedInUsername")
     @State private var isLoading: Bool = false
+    /// the lists didn't load: say so instead of "No active grocery lists"
+    @State private var loadFailed = false
     @State private var navigateToPreferences = false
     @State private var dietaryRestrictions: DietaryRestrictions?
 
@@ -211,7 +222,7 @@ struct ActiveGroceryListView: View {
                                     Text(invite.listName)
                                         .font(.body).bold()
                                         .lineLimit(1)
-                                    Text("from \(invite.fromUsername) · \(invite.items.count) item\(invite.items.count == 1 ? "" : "s")")
+                                    Text("from \(Usernames.shown(invite.fromUsername)) · \(invite.items.count) item\(invite.items.count == 1 ? "" : "s")")
                                         .font(.caption)
                                         .foregroundColor(PLColor.textSecondary)
                                 }
@@ -266,8 +277,10 @@ struct ActiveGroceryListView: View {
                         Label("Weekly Groceries", systemImage: "cart.fill")
                             .font(.subheadline).bold()
                         Spacer()
-                        Text("$\(weeklyGrocerySpent, specifier: "%.2f") / $\(budget, specifier: "%.2f")")
+                        Text("$\(weeklyGrocerySpent, specifier: "%.2f") spent of $\(budget, specifier: "%.2f")")
                             .font(.subheadline.bold())
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
                             .foregroundColor(overBudget ? PLColor.danger : PLColor.success)
                     }
                     ProgressView(value: min(weeklyGrocerySpent / budget, 1.0))
@@ -294,6 +307,12 @@ struct ActiveGroceryListView: View {
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
                     .listRowInsets(headerInsets)
+            } else if groceryLists.isEmpty && loadFailed {
+                LoadFailedView(what: "your grocery lists") { Task { await fetchGroceryListsAndWait() } }
+                    .plCard()
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(headerInsets)
             } else if groceryLists.isEmpty {
                 GroceryEmptyState()
                     .listRowBackground(Color.clear)
@@ -314,6 +333,14 @@ struct ActiveGroceryListView: View {
             Task {
                 await fetchGroceryListsAndWait()
                 fetchDietaryPreferences()
+                await fetchWeeklyGroceryData()
+                await fetchPendingInvites()
+            }
+        }
+        // back from the background: a friend may have changed a shared list, or a list was made on another device
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+            Task {
+                await fetchGroceryListsAndWait(quiet: true)
                 await fetchWeeklyGroceryData()
                 await fetchPendingInvites()
             }
@@ -395,19 +422,25 @@ struct ActiveGroceryListView: View {
         }
     }
 
-    private func fetchGroceryListsAndWait() async {
-        isLoading = true
+    /// quiet: refresh in place (no loading placeholder, no banner), for coming back to the app
+    private func fetchGroceryListsAndWait(quiet: Bool = false) async {
+        if !quiet { isLoading = true }
         do {
             if let loggedInUsername = username {
                 let lists = try await GroceryListAPI.getGroceryLists(username: loggedInUsername)
                 groceryLists = lists
+                loadFailed = false
+                // a list with no "~$" yet (a new AI list): price it now, not only once it's opened
+                for list in lists { GroceryPriceEstimator.shared.estimateIfNeeded(list, username: loggedInUsername) }
             } else {
                 print("Username not found!")
             }
             isLoading = false
         } catch {
-            AppBanner.report("load your grocery lists", error, retry: { Task { await fetchGroceryListsAndWait() } })
             isLoading = false
+            if quiet { return } // keep what's on screen; the next open or pull tries again
+            if !AppBanner.isCancellation(error) { loadFailed = true }
+            AppBanner.report("load your grocery lists", error, retry: { Task { await fetchGroceryListsAndWait() } })
         }
     }
 

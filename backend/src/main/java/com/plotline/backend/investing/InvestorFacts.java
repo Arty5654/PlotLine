@@ -80,6 +80,11 @@ public class InvestorFacts {
         return account == AccountType.ROTH_IRA ? AccountType.BROKERAGE : AccountType.ROTH_IRA;
     }
 
+    /** the account's monthly budget line now ("Brokerage" / "Roth IRA"), 0 when there's none */
+    public double monthlyAmount(String user, AccountType account) {
+        return line(budgets.monthly(user), budgetLine(account));
+    }
+
     public Facts load(String user, AccountType account) {
         Map<String, Object> quiz = read("users/%s/last_budget_quiz.json".formatted(user));
         Double income = number(quiz.get("yearlyIncome"));

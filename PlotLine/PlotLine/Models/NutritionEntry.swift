@@ -191,6 +191,29 @@ struct NutritionGoals: Codable {
     }
 }
 
+extension NutritionGoals {
+    /// Calories the macros supply: 4 per gram of protein or carbs, 9 per gram of fat.
+    static func calories(protein: Double, carbs: Double, fat: Double) -> Double {
+        protein * 4 + carbs * 4 + fat * 9
+    }
+
+    /// Macros for a new calorie goal. A goal from the quiz is worked out again the quiz's way; otherwise the
+    /// current macros keep their share of calories (or 30% protein, 40% carbs, 30% fat if there are none).
+    static func macros(forCalories calories: Double, from current: (protein: Double, carbs: Double, fat: Double),
+                       quiz: QuizData?) -> (protein: Double, carbs: Double, fat: Double) {
+        guard calories > 0 else { return (0, 0, 0) }
+        if let quiz {
+            return macrosFrom(calories: calories, weightLbs: quiz.weightLbs, weightGoal: quiz.weightGoal)
+        }
+        let currentCalories = Self.calories(protein: current.protein, carbs: current.carbs, fat: current.fat)
+        guard currentCalories > 0 else {
+            return (calories * 0.30 / 4, calories * 0.40 / 4, calories * 0.30 / 9)
+        }
+        let scale = calories / currentCalories
+        return (current.protein * scale, current.carbs * scale, current.fat * scale)
+    }
+}
+
 struct QuizData: Codable {
     var weightLbs: Double
     var heightFeet: Int

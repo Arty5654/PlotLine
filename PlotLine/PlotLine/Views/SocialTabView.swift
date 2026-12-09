@@ -22,6 +22,7 @@ struct SocialTabView: View {
     @EnvironmentObject var friendsVM: FriendsViewModel
     @EnvironmentObject var chatVM: ChatViewModel
     @ObservedObject private var router = SocialRouter.shared
+    @Environment(\.dismiss) private var dismiss
 
     @State private var selection: Tab = SocialRouter.shared.request ?? .friends
     enum Tab { case friends, chat, third }
@@ -34,6 +35,7 @@ struct SocialTabView: View {
                     .environmentObject(friendsVM)
                     .navigationTitle("My Friends")
                     .navigationBarTitleDisplayMode(.inline)
+                    .toolbar { doneButton }
             }
             .tabItem { Label("Friends", systemImage: "person.2.fill") }
             .tag(Tab.friends)
@@ -44,6 +46,7 @@ struct SocialTabView: View {
                     .environmentObject(chatVM)
                     .navigationTitle("Chat")
                     .navigationBarTitleDisplayMode(.inline)
+                    .toolbar { doneButton }
                     .environmentObject(friendsVM)
             }
             .tabItem { Label("Chat", systemImage: "bubble.left.and.bubble.right.fill") }
@@ -54,6 +57,7 @@ struct SocialTabView: View {
                 FriendsFeedView()
                     .navigationTitle("Friends Feed")
                     .navigationBarTitleDisplayMode(.inline)
+                    .toolbar { doneButton }
             }
             .tabItem { Label("Feed", systemImage: "newspaper.fill") }
             .tag(Tab.third)
@@ -64,6 +68,11 @@ struct SocialTabView: View {
             if let tab { selection = tab }
         }
         .onDisappear { router.request = nil }
+    }
+
+    // the sheet could only be swiped away
+    private var doneButton: some ToolbarContent {
+        ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
     }
 }
 

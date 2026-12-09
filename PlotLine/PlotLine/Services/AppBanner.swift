@@ -24,10 +24,15 @@ final class AppBanner: ObservableObject {
         let id = UUID()
         let text: String
         let retry: (@MainActor () -> Void)?
+        /// a quiet "done" (a green check) rather than a problem
+        var isConfirmation = false
         var isOffline: Bool { text.hasSuffix(AppBanner.offlineHint) }
     }
 
     @Published private(set) var message: Message?
+    /// counts every report, including the same problem again while it's already showing
+    /// (a "Try Again" spinner stops on the next one)
+    @Published private(set) var reportCount = 0
 
     private var window: UIWindow?
     private var hideTask: Task<Void, Never>?
@@ -41,6 +46,11 @@ final class AppBanner: ObservableObject {
         let text = text(for: action, error)
         print("⚠️ Couldn't \(action): \(error.map { "\($0)" } ?? "no details")")
         Task { @MainActor in shared.show(text, retry: retry) }
+    }
+
+    /// Confirm something that happened out of sight ("Duplicated to Dec 12"), from anywhere.
+    nonisolated static func confirm(_ text: String) {
+        Task { @MainActor in shared.show(text, confirmation: true) }
     }
 
     /// For completion-handler requests: reports and returns true unless the request worked (2xx).
@@ -91,10 +101,11 @@ final class AppBanner: ObservableObject {
     // whether someone is signed in; tests swap it since they have no saved login
     var isSignedIn: () -> Bool = { KeychainManager.loadToken() != nil }
 
-    func show(_ text: String, retry: (@MainActor () -> Void)? = nil) {
+    func show(_ text: String, retry: (@MainActor () -> Void)? = nil, confirmation: Bool = false) {
         // nobody is signed in (signed out, or an expired login was just cleared): requests that
         // were already running fail, but there's nothing for the sign-in screen to warn about
         guard isSignedIn() else { return }
+        reportCount += 1
         // the same problem again, or another thing that failed because they're offline: keep the one that's showing
         if let current = message, current.text == text || (current.isOffline && text.hasSuffix(Self.offlineHint)) {
             if current.retry == nil || retry == nil {
@@ -104,7 +115,7 @@ final class AppBanner: ObservableObject {
         }
         installWindow()
         withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
-            message = Message(text: text, retry: retry)
+            message = Message(text: text, retry: retry, isConfirmation: confirmation)
         }
         UIAccessibility.post(notification: .announcement, argument: text)
         scheduleHide()
@@ -121,7 +132,7 @@ final class AppBanner: ObservableObject {
 
     private func scheduleHide() {
         hideTask?.cancel()
-        let seconds = message?.retry != nil ? 8.0 : 5.0
+        let seconds = message?.retry != nil ? 8.0 : message?.isConfirmation == true ? 3.0 : 5.0
         hideTask = Task {
             try? await Task.sleep(for: .seconds(seconds))
             guard !Task.isCancelled else { return }
@@ -164,8 +175,8 @@ private struct AppBannerView: View {
         VStack {
             if let message = banner.message {
                 HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundColor(.orange)
+                    Image(systemName: message.isConfirmation ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                        .foregroundColor(message.isConfirmation ? .green : .orange)
                     Text(message.text)
                         .font(.subheadline.weight(.medium))
                         .foregroundColor(.primary)
@@ -191,7 +202,7 @@ private struct AppBannerView: View {
                 .padding(.vertical, 12)
                 .background(.regularMaterial)
                 .clipShape(RoundedRectangle(cornerRadius: 14))
-                .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.orange.opacity(0.35)))
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke((message.isConfirmation ? Color.green : Color.orange).opacity(0.35)))
                 .shadow(color: .black.opacity(0.15), radius: 10, y: 4)
                 .padding(.horizontal, 12)
                 .transition(.move(edge: .top).combined(with: .opacity))

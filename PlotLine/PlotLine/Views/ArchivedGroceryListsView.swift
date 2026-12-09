@@ -16,6 +16,7 @@ struct ArchivedGroceryListsView: View {
     @State private var errorMessage: String? = nil
     @State private var restoringIDs: Set<UUID> = []
     @State private var showDeleteAllConfirm = false
+    @State private var listToDelete: GroceryList?
     @State private var isDeletingAll = false
     @State private var alertMessage: String = ""
     @State private var showAlert = false
@@ -93,18 +94,14 @@ struct ArchivedGroceryListsView: View {
                                 row(for: list)
                             }
                             .swipeActions(edge: .trailing) {
-                                Button(role: .destructive) {
-                                    permanentlyDelete(list)
+                                // not role: .destructive, which slides the row away before the answer
+                                Button {
+                                    listToDelete = list
                                 } label: {
                                     Label("Delete", systemImage: "trash")
                                 }
-                                Button {
-                                    restoreList(list)
-                                } label: {
-                                    Label("Restore", systemImage: "arrow.counterclockwise")
-                                }
-                                .tint(.blue)
-                                .disabled(restoringIDs.contains(list.id))
+                                .tint(.red)
+                                // Restore is the button on the row itself
                             }
                         }
                     } footer: {
@@ -141,6 +138,13 @@ struct ArchivedGroceryListsView: View {
         } message: {
             Text("This permanently removes all \(archivedLists.count) archived lists. This cannot be undone.")
         }
+        .confirmationDialog("Delete \"\(listToDelete?.name ?? "")\"?",
+                            isPresented: Binding(get: { listToDelete != nil }, set: { if !$0 { listToDelete = nil } }),
+                            titleVisibility: .visible, presenting: listToDelete) { list in
+            Button("Delete List", role: .destructive) { permanentlyDelete(list) }
+        } message: { _ in
+            Text("This permanently removes the list. This can't be undone.")
+        }
         .alert("Status", isPresented: $showAlert) {
             Button("OK") { }
         } message: {
@@ -155,6 +159,9 @@ struct ArchivedGroceryListsView: View {
             Text("When you archived \"\(list.name)\"\(spentDateText(list)), this trip added $\(String(format: "%.2f", list.spentAmount ?? 0)) to your grocery spending. If you didn't actually buy those items, remove it.")
         }
         .onAppear { fetchArchivedGroceryLists() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+            fetchArchivedGroceryLists()
+        }
     }
 
     // MARK: - Row

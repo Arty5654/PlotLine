@@ -16,6 +16,16 @@ import CryptoKit
 class AuthViewModel: ObservableObject {
  
     @Published var isLoggedIn: Bool = false
+    /// A saved login with no saved username: the Keychain outlives deleting the app, settings don't.
+    /// Screens would load with an empty username, so we wait for the server to say whose login it is.
+    @Published var restoringSession = false
+    /// signed in, the username known and no setup step left: the app's data can load
+    var isReady: Bool {
+        isLoggedIn && !restoringSession && !needsTermsAcceptance && needVerification != true
+            && !(UserDefaults.standard.string(forKey: "loggedInUsername") ?? "").isEmpty
+    }
+    /// the server couldn't be reached while restoring (offline): the waiting screen offers a retry
+    @Published var restoreFailed = false
     
     @Published var signupErrorMessage: String?
     @Published var loginErrorMessage: String?
@@ -115,7 +125,9 @@ class AuthViewModel: ObservableObject {
     init() {
         if let token = KeychainManager.loadToken() {
             self.authToken = token
-            self.isLoggedIn = true
+            let knowsUser = !(UserDefaults.standard.string(forKey: "loggedInUsername") ?? "").isEmpty
+            self.isLoggedIn = knowsUser
+            self.restoringSession = !knowsUser
             // pick up where a previous launch left off; refreshSession() then confirms with the server
             if UserDefaults.standard.bool(forKey: Self.pendingPhoneKey) { self.needVerification = true }
             self.needsTermsAcceptance = UserDefaults.standard.bool(forKey: Self.pendingTermsKey)
@@ -434,6 +446,7 @@ class AuthViewModel: ObservableObject {
     func refreshSession() {
         guard KeychainManager.loadToken() != nil, !isRefreshingSession else { return }
         isRefreshingSession = true
+        restoreFailed = false
         Task {
             defer { self.isRefreshingSession = false }
             do {
@@ -448,11 +461,20 @@ class AuthViewModel: ObservableObject {
                         UserDefaults.standard.set(display, forKey: "loggedInUsername")
                     }
                 }
+                if self.restoringSession {
+                    if (UserDefaults.standard.string(forKey: "loggedInUsername") ?? "").isEmpty {
+                        self.signOut() // no way to tell whose login this is
+                    } else {
+                        self.restoringSession = false
+                        self.isLoggedIn = true
+                    }
+                }
             } catch AuthError.sessionExpired {
                 self.signOut()
                 self.loginErrorMessage = "Your session expired. Please sign in again."
             } catch {
                 // offline or server hiccup: keep the current session and try again next time
+                if self.restoringSession { self.restoreFailed = true }
             }
         }
     }
@@ -662,6 +684,8 @@ class AuthViewModel: ObservableObject {
             Task.detached { _ = try? await URLSession.shared.data(for: request) }
         }
         self.isLoggedIn = false
+        self.restoringSession = false
+        self.restoreFailed = false
         self.authToken = nil
         KeychainManager.removeToken()
         AppBanner.shared.dismiss() // a "Couldn't load ..." from the signed-out session doesn't belong on the sign-in screen

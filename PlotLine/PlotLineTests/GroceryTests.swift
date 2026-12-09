@@ -121,4 +121,12 @@ struct GroceryNameTests {
         #expect(entries.filter { !$0.included }.isEmpty)
         #expect(entries[0].logged == "Pasta, cooked")
     }
+
+    @Test("Meals: a spinner until the first answer, not \"No meals yet\" while a restarting server is slow")
+    func mealsPageContent() {
+        #expect(MealsView.content(hasMeals: false, loaded: false, failed: false) == .loading)
+        #expect(MealsView.content(hasMeals: false, loaded: true, failed: false) == .empty)
+        #expect(MealsView.content(hasMeals: false, loaded: true, failed: true) == .failed)
+        #expect(MealsView.content(hasMeals: true, loaded: true, failed: true) == .meals) // old meals stay up
+    }
 }

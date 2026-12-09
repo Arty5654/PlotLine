@@ -7,6 +7,7 @@
 	<key>com.apple.developer.associated-domains</key>
 	<array>
 		<string>applinks:backend-small-dream-2434.fly.dev</string>
+		<string>webcredentials:backend-small-dream-2434.fly.dev</string>
 	</array>
 	<key>com.apple.developer.applesignin</key>
 	<array>

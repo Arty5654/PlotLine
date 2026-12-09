@@ -13,15 +13,32 @@ import org.springframework.stereotype.Component;
  * Grocery prices are AI estimates. Each item's price for a region is kept here (Postgres), so the
  * same item costs the same on every list and for everyone in that state, without asking the AI each
  * time. A price older than two weeks is estimated again, so prices follow real changes.
+ *
+ * A price is for one package as the store sells it, with how many of the item that package holds:
+ * a list's "12 taco shells" is one box of 12, not twelve boxes, while "2 tomatoes" is two tomatoes.
  */
 @Component
 public class GroceryPriceCache {
 
     public static final Duration MAX_AGE = Duration.ofDays(14);
 
+    /** a pack's price, and how many of the item it holds (1 for things sold singly or by weight) */
+    public record PackPrice(double price, int count) {
+        public PackPrice {
+            price = Math.round(price * 100) / 100.0;
+            count = Math.max(1, Math.min(count, 500)); // a nonsense count can't make the price vanish
+        }
+
+        /** the cost of `quantity` of the item: whole packs, enough to hold that many */
+        public double total(int quantity) {
+            int packs = (Math.max(1, quantity) + count - 1) / count;
+            return price * packs;
+        }
+    }
+
     @FunctionalInterface
     public interface Estimator {
-        double unitPrice() throws Exception;
+        PackPrice estimate() throws Exception;
     }
 
     private final JdbcTemplate jdbc;
@@ -30,23 +47,26 @@ public class GroceryPriceCache {
         this.jdbc = jdbc;
     }
 
-    /** the price of one `item` in `location`, estimated (and saved) when missing or stale */
-    public double unitPrice(String item, String location, Estimator estimator) throws Exception {
+    /** the pack price of `item` in `location`, estimated (and saved) when missing or stale */
+    public PackPrice packPrice(String item, String location, Estimator estimator) throws Exception {
         String key = normalizeItem(item);
         String region = region(location);
-        List<Double> fresh = jdbc.queryForList(
-                "select unit_price from grocery_prices where item = ? and region = ? and updated_at > ?",
-                Double.class, key, region, Timestamp.from(Instant.now().minus(MAX_AGE)));
+        // a price saved before pack counts existed is estimated again
+        List<PackPrice> fresh = jdbc.query(
+                "select unit_price, pack_count from grocery_prices where item = ? and region = ? and updated_at > ? and pack_count is not null",
+                (rs, i) -> new PackPrice(rs.getDouble("unit_price"), rs.getInt("pack_count")),
+                key, region, Timestamp.from(Instant.now().minus(MAX_AGE)));
         if (!fresh.isEmpty()) return fresh.get(0);
 
-        double price = Math.round(estimator.unitPrice() * 100) / 100.0;
-        if (price > 0) {
+        PackPrice estimate = estimator.estimate();
+        if (estimate.price() > 0) {
             jdbc.update("""
-                insert into grocery_prices (item, region, unit_price, updated_at) values (?, ?, ?, now())
-                on conflict (item, region) do update set unit_price = excluded.unit_price, updated_at = now()
-                """, key, region, price);
+                insert into grocery_prices (item, region, unit_price, pack_count, updated_at) values (?, ?, ?, ?, now())
+                on conflict (item, region) do update
+                    set unit_price = excluded.unit_price, pack_count = excluded.pack_count, updated_at = now()
+                """, key, region, estimate.price(), estimate.count());
         }
-        return price;
+        return estimate;
     }
 
     /** "  Whole  Milk!" → "whole milk" */

@@ -2,8 +2,8 @@
 //  GetStartedCard.swift
 //  PlotLine
 //
-//  The "Get Started" card at the top of Home: budget quiz → link a bank → first goal → add a
-//  friend → turn on notifications. Each step checks itself off when it's actually done (so people
+//  The "Get Started" card at the top of Home: budget quiz (which also offers to link a bank) →
+//  nutrition goals → first goal → add a friend → turn on notifications. Each step checks itself off when it's actually done (so people
 //  who already did some see them ticked), the card can be skipped anytime, and finishing it earns
 //  the Getting Started trophy.
 //
@@ -14,13 +14,13 @@ import SwiftUI
 final class GetStartedModel: ObservableObject {
 
     enum Step: String, CaseIterable, Identifiable {
-        case quiz, bank, goal, friends, notifications
+        case quiz, nutrition, goal, friends, notifications
         var id: String { rawValue }
 
         var title: String {
             switch self {
             case .quiz: return "Take the budget quiz"
-            case .bank: return "Link a bank or card"
+            case .nutrition: return "Set your nutrition goals"
             case .goal: return "Set your first goal"
             case .friends: return "Add a friend"
             case .notifications: return "Turn on notifications"
@@ -30,7 +30,7 @@ final class GetStartedModel: ObservableObject {
         var detail: String {
             switch self {
             case .quiz: return "A budget built around your income and city."
-            case .bank: return "Optional: spending fills itself in."
+            case .nutrition: return "Daily calories and macros, from a short quiz."
             case .goal: return "Weekly or long-term."
             case .friends: return "Share goals, lists and calendars."
             case .notifications: return "Reminders, invites and your Sunday recap."
@@ -40,7 +40,7 @@ final class GetStartedModel: ObservableObject {
         var icon: String {
             switch self {
             case .quiz: return "sparkles"
-            case .bank: return "building.columns"
+            case .nutrition: return "leaf"
             case .goal: return "target"
             case .friends: return "person.2"
             case .notifications: return "bell.badge"
@@ -79,14 +79,14 @@ final class GetStartedModel: ObservableObject {
             return
         }
         async let quiz = Self.hasContent("/api/llm/budget/last/\(username)")
-        async let bank = Self.hasContent("/api/plaid/accounts?username=\(username)")
+        async let nutrition = Self.hasNutritionGoal(username: username)
         async let weekly = Self.hasContent("/api/goals/\(username)", listsOnly: true)
         async let longTerm = Self.hasContent("/api/goals/\(username)/long-term", listsOnly: true)
         async let notifications = NotificationPermission.status()
 
         var now = done // a step that failed to check keeps its last answer
         if let v = await quiz { set(.quiz, v, in: &now) }
-        if let v = await bank { set(.bank, v, in: &now) }
+        if let v = await nutrition { set(.nutrition, v, in: &now) }
         let weeklyGoals = await weekly, longTermGoals = await longTerm
         if weeklyGoals != nil || longTermGoals != nil { set(.goal, weeklyGoals == true || longTermGoals == true, in: &now) }
         set(.friends, friendCount > 0, in: &now)
@@ -128,7 +128,28 @@ final class GetStartedModel: ObservableObject {
         Task { await ProfileAPI.incrementTrophy(username: user, trophyId: "getting-started") }
     }
 
-    /// true when the server has something there: a saved quiz, a linked account, a goal
+    /// true when a daily calorie goal is saved (nil when it couldn't be checked)
+    static func hasNutritionGoal(username: String) async -> Bool? {
+        guard let url = URL(string: "\(BackendConfig.baseURLString)/api/nutrition/\(username)/user-data") else { return nil }
+        var request = URLRequest(url: url)
+        BackendConfig.addApiKey(to: &request)
+        request.timeoutInterval = 15
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              let http = response as? HTTPURLResponse else { return nil }
+        if http.statusCode == 204 || http.statusCode == 404 { return false }
+        guard (200...299).contains(http.statusCode) else { return nil }
+        return hasNutritionGoal(data)
+    }
+
+    /// the saved nutrition data has a calorie goal above zero
+    static func hasNutritionGoal(_ data: Data) -> Bool {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let goals = json["goals"] as? [String: Any],
+              let calories = goals["calorieGoal"] as? Double else { return false }
+        return calories > 0
+    }
+
+    /// true when the server has something there: a saved quiz, a goal
     static func hasContent(_ path: String, listsOnly: Bool = false) async -> Bool? {
         guard let url = URL(string: "\(BackendConfig.baseURLString)\(path)") else { return nil }
         var request = URLRequest(url: url)
@@ -157,7 +178,7 @@ final class GetStartedModel: ObservableObject {
 struct GetStartedCard: View {
     @ObservedObject var model: GetStartedModel
     let openQuiz: () -> Void
-    let openBudget: () -> Void
+    let openNutritionGoals: () -> Void
     let openGoals: () -> Void
     let openFriends: () -> Void
 
@@ -210,12 +231,10 @@ struct GetStartedCard: View {
     private func row(_ step: GetStartedModel.Step) -> some View {
         let isDone = model.done.contains(step)
         let isNext = model.nextStep == step
-        // before there's a budget, the bank is linked in the quiz's first step
-        let inQuiz = step == .bank && !isDone && !model.done.contains(.quiz)
         return Button {
             switch step {
             case .quiz: openQuiz()
-            case .bank: if inQuiz { openQuiz() } else { openBudget() }
+            case .nutrition: openNutritionGoals()
             case .goal: openGoals()
             case .friends: openFriends()
             case .notifications: Task { await model.turnOnNotifications() }
@@ -231,11 +250,7 @@ struct GetStartedCard: View {
                         .font(.subheadline.weight(isNext ? .semibold : .regular))
                         .foregroundColor(isDone ? PLColor.textSecondary : PLColor.textPrimary)
                         .strikethrough(isDone, color: PLColor.textSecondary)
-                    if inQuiz {
-                        Text("Link it in the budget quiz (optional).")
-                            .font(.caption)
-                            .foregroundColor(PLColor.textSecondary)
-                    } else if !isDone {
+                    if !isDone {
                         Text(step.detail)
                             .font(.caption)
                             .foregroundColor(PLColor.textSecondary)
@@ -253,6 +268,6 @@ struct GetStartedCard: View {
         }
         .buttonStyle(.plain)
         .disabled(isDone)
-        .accessibilityLabel("\(step.title)\(isDone ? ", done" : inQuiz ? ", link it in the budget quiz" : "")")
+        .accessibilityLabel("\(step.title)\(isDone ? ", done" : "")")
     }
 }

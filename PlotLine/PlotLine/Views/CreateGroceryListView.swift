@@ -85,12 +85,7 @@ struct CreateGroceryListView: View {
                 Alert(
                     title: Text(alertTitle),
                     message: Text(alertMessage),
-                    dismissButton: .default(Text("OK")) {
-                        if alertTitle == "Success" {
-                            dismiss()
-                            onGroceryListCreated()
-                        }
-                    }
+                    dismissButton: .default(Text("OK"))
                 )
             }
         }
@@ -108,11 +103,11 @@ struct CreateGroceryListView: View {
         Task {
             do {
                 _ = try await GroceryListAPI.createGroceryList(name: newGroceryListName)
-                alertTitle = "Success"
-                alertMessage = "Grocery list created: \(newGroceryListName)"
-                isShowingAlert = true
+                // the new list showing up is the confirmation; no "Success" alert to tap through
+                dismiss()
+                onGroceryListCreated()
             } catch {
-                alertTitle = "Error"
+                alertTitle = "Couldn't Create List"
                 alertMessage = error.localizedDescription
                 isShowingAlert = true
             }

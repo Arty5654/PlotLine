@@ -48,6 +48,27 @@ class GroceryFeatureTest extends FeatureTestBase {
     }
 
     @Test
+    @DisplayName("From a meal: a recipe amount the AI put in quantity (\"15\", \"15 oz container\") becomes one package")
+    void fromMealAmountsBecomePackages() throws Exception {
+        when(openAIService.generateGroceryListFromMeal(anyString(), any(DietaryRestrictions.class))).thenReturn("""
+            {"items": [{"name": "Ricotta Cheese", "quantity": 15, "notes": "15 oz container"},
+                       {"name": "Mozzarella Cheese", "quantity": 2, "notes": "2 cups shredded"},
+                       {"name": "Eggs", "quantity": 6, "notes": "large"},
+                       {"name": "Chicken Breast", "quantity": 2, "notes": "2 pounds"}],
+             "meal": {"mealName": "Lasagna", "ingredients": ["15 oz ricotta"], "recipe": ["Step 1: Layer and bake."]}}
+            """);
+        User me = newUser();
+
+        String listId = ok(postJson(me, "/api/groceryLists/generate-from-meal",
+                Map.of("mealName", "Lasagna", "username", me.name()))).asText();
+
+        Map<String, Integer> quantities = new java.util.HashMap<>();
+        details(me, listId).get("items").forEach(i -> quantities.put(i.get("name").asText(), i.get("quantity").asInt()));
+        assertThat(quantities).containsEntry("Ricotta Cheese", 1).containsEntry("Mozzarella Cheese", 1)
+                .containsEntry("Eggs", 6).containsEntry("Chicken Breast", 2);
+    }
+
+    @Test
     @DisplayName("From a meal: an answer without a recipe (the old format) still makes the list, with no recipe yet")
     void fromMealOldFormat() throws Exception {
         when(openAIService.generateGroceryListFromMeal(anyString(), any(DietaryRestrictions.class)))
@@ -64,7 +85,7 @@ class GroceryFeatureTest extends FeatureTestBase {
     }
 
     @Test
-    @DisplayName("From a meal with dietary changes: the list is marked modified and still gets its recipe")
+    @DisplayName("From a meal with dietary changes: the reply says so, the list is named after the recipe (no \"(Modified...)\"), and it still gets its recipe")
     void fromMealModified() throws Exception {
         when(openAIService.generateGroceryListFromMeal(anyString(), any(DietaryRestrictions.class))).thenReturn(
                 WITH_RECIPE.replaceFirst("\\{", "{\"modifications\": \"Used turkey instead of beef\", "));
@@ -76,7 +97,7 @@ class GroceryFeatureTest extends FeatureTestBase {
         String listId = objectMapper.readTree(body.substring("MODIFIED:".length())).get("listId").asText();
 
         JsonNode list = details(me, listId);
-        assertThat(list.get("name").asText()).contains("Modified");
+        assertThat(list.get("name").asText()).isEqualTo("Spaghetti Bolognese").doesNotContain("Modified");
         assertThat(list.get("mealID").asText()).isNotBlank();
     }
 
@@ -139,26 +160,55 @@ class GroceryFeatureTest extends FeatureTestBase {
                 "items", java.util.List.of(Map.of("name", item, "quantity", quantity))))).asDouble();
     }
 
+    private static com.plotline.backend.service.GroceryPriceCache.PackPrice pack(double price, int count) {
+        return new com.plotline.backend.service.GroceryPriceCache.PackPrice(price, count);
+    }
+
     @Test
     @DisplayName("Grocery prices are shared and consistent: one AI estimate per item and state, refreshed after two weeks")
     void pricesAreCached() throws Exception {
         String item = "Oat Milk " + java.util.UUID.randomUUID().toString().substring(0, 6); // unique per run
-        when(openAIService.estimateGroceryCost(org.mockito.ArgumentMatchers.argThat(r -> r != null && r.getItems() != null
-                && r.getItems().size() == 1 && r.getItems().get(0).getName().equals(item)
-                && r.getItems().get(0).getQuantity() == 1)))
-                .thenReturn(3.49, 4.29);
+        when(openAIService.estimateGroceryPack(org.mockito.ArgumentMatchers.eq(item), org.mockito.ArgumentMatchers.anyString()))
+                .thenReturn(pack(3.49, 1), pack(4.29, 1));
         User me = newUser();
         User neighbor = newUser();
 
         assertThat(price(me, item, 2, "Columbus, Ohio")).isEqualTo(6.98);           // asks the AI once
         assertThat(price(neighbor, item.toUpperCase(), 1, "Dayton, Ohio")).isEqualTo(3.49); // same item, same state: cached
         org.mockito.Mockito.verify(openAIService, org.mockito.Mockito.times(1))
-                .estimateGroceryCost(org.mockito.ArgumentMatchers.argThat(r -> r != null && r.getItems() != null
-                        && r.getItems().get(0).getName().equalsIgnoreCase(item)));
+                .estimateGroceryPack(org.mockito.ArgumentMatchers.eq(item), org.mockito.ArgumentMatchers.anyString());
 
         // three weeks later the price is estimated again
         jdbc.update("update grocery_prices set updated_at = now() - interval '21 days' where item = ?", item.toLowerCase());
         assertThat(price(me, item, 1, "Columbus, Ohio")).isEqualTo(4.29);
+    }
+
+    @Test
+    @DisplayName("An item sold in packs costs whole packs: 12 taco shells is one box of 12, not twelve boxes")
+    void piecesArePricedInWholePacks() throws Exception {
+        String item = "Taco Shells " + java.util.UUID.randomUUID().toString().substring(0, 6);
+        when(openAIService.estimateGroceryPack(org.mockito.ArgumentMatchers.eq(item), org.mockito.ArgumentMatchers.anyString()))
+                .thenReturn(pack(2.49, 12));
+        User me = newUser();
+
+        assertThat(price(me, item, 12, "Columbus, Ohio")).isEqualTo(2.49); // was 12 × 2.49 = 29.88
+        assertThat(price(me, item, 1, "Columbus, Ohio")).isEqualTo(2.49);  // one shell still means buying a box
+        assertThat(price(me, item, 13, "Columbus, Ohio")).isEqualTo(4.98); // two boxes
+    }
+
+    @Test
+    @DisplayName("A price saved before pack counts existed is estimated again, with its pack count")
+    void oldPricesWithoutAPackCountAreEstimatedAgain() throws Exception {
+        String item = "Hamburger Buns " + java.util.UUID.randomUUID().toString().substring(0, 6);
+        jdbc.update("insert into grocery_prices (item, region, unit_price, updated_at) values (?, 'ohio', 2.99, now())",
+                item.toLowerCase());
+        when(openAIService.estimateGroceryPack(org.mockito.ArgumentMatchers.eq(item), org.mockito.ArgumentMatchers.anyString()))
+                .thenReturn(pack(3.19, 8));
+        User me = newUser();
+
+        assertThat(price(me, item, 8, "Columbus, Ohio")).isEqualTo(3.19); // the old row would have said 8 × 2.99
+        assertThat(jdbc.queryForObject("select pack_count from grocery_prices where item = ? and region = 'ohio'",
+                Integer.class, item.toLowerCase())).isEqualTo(8);
     }
 
 

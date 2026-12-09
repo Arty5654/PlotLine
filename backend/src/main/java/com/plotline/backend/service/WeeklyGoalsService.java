@@ -308,7 +308,7 @@ public class WeeklyGoalsService {
     }
   }
 
-  public boolean updateGoalCompletionInS3(String username, int taskId, boolean isCompleted) {
+  public boolean updateGoalCompletionInS3(String username, int taskId, boolean isCompleted, boolean share) {
     try {
       String key = "users/" + normalize(username) + "/weekly-goals.json";
       log.debug("📡 Fetching existing goals from: {}", key);
@@ -338,7 +338,8 @@ public class WeeklyGoalsService {
           if (task.getId() == taskId) {
               // tell friends in Chat when it's checked off; take it back if it's unchecked
               String message = completedMessage(task);
-              if (isCompleted) chatMessageService.postOnce(username, message);
+              // (only if they said yes to "Post to Chat?"; taking one back always works)
+              if (isCompleted) { if (share) chatMessageService.postOnce(username, message); }
               else chatMessageService.retract(username, message);
           }
       }

@@ -1,6 +1,7 @@
 package com.plotline.backend.plan;
 
 import java.util.Locale;
+import java.util.Set;
 
 /**
  * The budget lines Budget → Plan shares with the budget:
@@ -31,4 +32,11 @@ public final class BudgetLines {
 
     /** a goal line or the extra debt payment: counted with savings (the 20% in 50/30/20) */
     public static boolean isPlanSaving(String line) { return isGoal(line) || isExtraDebt(line); }
+
+    /** lines that are saving or investing, not spending (the app's Plan.notSpending) */
+    private static final Set<String> NOT_SPENDING = Set.of("savings", "brokerage", "roth ira", "401k contribution",
+            "401(k) contribution", "emergency fund", "investments", "investing");
+
+    /** money saved, invested or paid down ahead: left out of spending everywhere (the app's Plan.isSaving) */
+    public static boolean isSaving(String line) { return NOT_SPENDING.contains(key(line)) || isPlanSaving(line); }
 }

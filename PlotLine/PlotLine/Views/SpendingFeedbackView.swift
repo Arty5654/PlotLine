@@ -5,7 +5,8 @@
 //  Monthly Costs → Feedback: this month against last month or the 3- or 6-month average (of the
 //  months that were tracked), a 6-month spending trend, each category this month vs the average,
 //  each category against its budget with pace ("day 13 of 31"), and the biggest changes.
-//  Fixed costs are in every month's totals, counted once.
+//  Fixed costs are in every month's totals, counted once. Savings and investing aren't spending: they're
+//  left out of the totals (as on the Costs tab) and shown on their own line.
 //
 
 import Charts
@@ -41,12 +42,36 @@ struct SpendingFeedbackView: View {
         return n <= 1 ? "last month" : "your \(n)-month average"
     }
 
+    /// 3 or 6 months picked but fewer past months tracked: say so, since the numbers then match a
+    /// shorter range (with one tracked month, all three choices showed the same thing)
+    nonisolated static func rangeNote(compare: FeedbackCompare, history: [MonthTotal]?, current: String) -> String? {
+        let wanted = compare == .six ? 6 : compare == .three ? 3 : 1
+        let past = (history ?? []).filter { $0.tracked && $0.month < current }
+        guard wanted > 1, !past.isEmpty, past.count < wanted else { return nil }
+        if past.count == 1 {
+            return "Only \(monthName(past[0].month)) is tracked so far, so this is the same as Last month."
+        }
+        return "Only \(past.count) past months are tracked so far, so this averages those."
+    }
+
+    /// "2026-11" → "November"
+    nonisolated static func monthName(_ key: String) -> String {
+        let parts = key.split(separator: "-")
+        guard parts.count == 2, let m = Int(parts[1]), (1...12).contains(m) else { return key }
+        return DateFormatter().standaloneMonthSymbols[m - 1]
+    }
+
     var body: some View {
         VStack(spacing: PLSpacing.lg) {
             Picker("Compare with", selection: $compare) {
                 ForEach(FeedbackCompare.allCases) { Text($0.title).tag($0) }
             }
             .pickerStyle(.segmented)
+            if let fb = feedback, let note = Self.rangeNote(compare: compare, history: fb.history, current: fb.month) {
+                Label(note, systemImage: "info.circle")
+                    .font(.caption).foregroundColor(PLColor.textSecondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
 
             if let fb = feedback, (fb.monthsCompared ?? 0) > 0 {
                 summary(fb).plCard()
@@ -90,6 +115,11 @@ struct SpendingFeedbackView: View {
                 .foregroundColor(delta <= 0 ? PLColor.success : PLColor.danger)
             if isCurrentMonth {
                 Text("The month isn't over yet, so this will grow.").font(.caption).foregroundColor(PLColor.textSecondary)
+            }
+            if let saved = fb.savedCurrent, saved > 0 {
+                Label("You also set aside \(saved.dollars()) for savings and investing. That isn't counted as spending.",
+                      systemImage: "banknote")
+                    .font(.caption).foregroundColor(PLColor.textSecondary)
             }
         }
     }
@@ -214,12 +244,30 @@ struct SpendingFeedbackView: View {
 
     // MARK: Biggest changes
 
+    /// "Dec 1–7 compared with the same days of November" (or "of your last 3 months")
+    nonisolated static func soFarNote(day: Int, month: String, previousMonth: String, monthsCompared: Int) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM"
+        let short = f.date(from: month).map { $0.formatted(.dateTime.month(.abbreviated)) } ?? month
+        let range = day == 1 ? "\(short) 1" : "\(short) 1–\(day)"
+        let earlier = monthsCompared <= 1 ? monthName(previousMonth) : "your last \(monthsCompared) months"
+        return "\(range) compared with the same days of \(earlier)."
+    }
+
     private func biggestChanges(_ fb: MonthlyFeedback) -> some View {
-        let new = fb.deltas.filter { $0.previous == 0 && $0.current > 0 }.sorted { $0.current > $1.current }
-        let ups = fb.deltas.filter { $0.previous > 0 && $0.delta > 0 }.sorted { $0.delta > $1.delta }.prefix(3)
-        let downs = fb.deltas.filter { $0.delta < 0 }.sorted { $0.delta < $1.delta }.prefix(3)
+        // a month still going: against the same days of the earlier months, not their whole month
+        let soFar = fb.soFarDay != nil && fb.soFarDeltas != nil
+        let deltas = soFar ? fb.soFarDeltas ?? fb.deltas : fb.deltas
+        let new = deltas.filter { $0.previous == 0 && $0.current > 0 }.sorted { $0.current > $1.current }
+        let ups = deltas.filter { $0.previous > 0 && $0.delta > 0 }.sorted { $0.delta > $1.delta }.prefix(3)
+        let downs = deltas.filter { $0.delta < 0 }.sorted { $0.delta < $1.delta }.prefix(3)
         return VStack(alignment: .leading, spacing: 8) {
-            Text("Biggest changes").font(.headline)
+            Text(soFar ? "Biggest changes so far" : "Biggest changes").font(.headline)
+            if soFar, let day = fb.soFarDay {
+                Text(Self.soFarNote(day: day, month: fb.month, previousMonth: fb.previousMonth, monthsCompared: fb.monthsCompared ?? 1))
+                    .font(.caption).foregroundColor(PLColor.textSecondary)
+            }
             if ups.isEmpty && downs.isEmpty && new.isEmpty {
                 Text("About the same as \(comparedLabel).").font(.subheadline).foregroundColor(PLColor.textSecondary)
             }

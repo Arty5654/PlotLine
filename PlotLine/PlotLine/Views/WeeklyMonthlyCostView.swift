@@ -196,6 +196,11 @@ struct WeeklyMonthlyCostView: View {
                 Text("Monthly Costs")
                     .font(.headline)
             }
+            // the amount fields use the decimal pad, which has no return key
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Done") { hideKeyboard() }
+            }
         }
         .tint(PLColor.accent)
         .alert(item: $activeAlert) { a in
@@ -677,7 +682,8 @@ struct WeeklyMonthlyCostView: View {
                     let isSelected = cal.isDate(day, inSameDayAs: selectedDay)
                     let dayNum = cal.component(.day, from: day)
                     let dayKey = day.ymd()
-                    let hasData = monthlyPeriod?.days[dayKey] != nil
+                    // A day saved back to all $0 (entries cleared) isn't a spending day.
+                    let hasData = (monthlyPeriod?.days[dayKey] ?? [:]).values.contains { $0 > 0 }
 
                     Text("\(dayNum)")
                         .font(.system(size: 13))
@@ -833,6 +839,10 @@ struct WeeklyMonthlyCostView: View {
                     }
                     .disabled(fixedCostCategory.isEmpty || Double(fixedCostAmount) == nil)
                 }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Done") { hideKeyboard() }
+                }
             }
         }
     }
@@ -882,6 +892,7 @@ struct WeeklyMonthlyCostView: View {
                 self.fixedCosts = updated
                 self.showAddFixedCost = false
                 self.fixedCostCustomCategory = ""
+                NotificationCenter.default.post(name: .plaidSynced, object: nil) // the charts reload
             }
         }.resume()
     }
@@ -1012,11 +1023,12 @@ struct WeeklyMonthlyCostView: View {
         let successMsg = "Costs for \(selectedDayDisplayText) saved."
 
         do {
-            // Daily: build payload excluding tracker exclusions and zeroes
+            // Daily: every category on screen, blanks and zeroes included: the server only changes the
+            // categories it's sent, and 0 is how a cleared amount gets removed from the day
             let values = costItems.reduce(into: [String: Double]()) { acc, item in
-                guard !trackerExclusions.contains(item.category),
-                      let v = Double(item.amount), v != 0 else { return }
-                acc[item.category] = v
+                guard !trackerExclusions.contains(item.category) else { return }
+                let trimmed = item.amount.trimmingCharacters(in: .whitespacesAndNewlines)
+                acc[item.category] = Double(trimmed) ?? 0
             }
             // SET this day's costs directly
             postMerge(type: "monthly", date: selectedDay, values: values) { ok in
@@ -1026,6 +1038,8 @@ struct WeeklyMonthlyCostView: View {
                     self.fetchMonthlyFeedback(for: self.selectedMonth)
                     self.activeAlert = AppAlert(title: "Success", message: successMsg)
                     WidgetDataWriter.refreshFinancialData()
+                    // spending changed: the Budget and dashboard charts reload (even if this screen was left)
+                    NotificationCenter.default.post(name: .plaidSynced, object: nil)
                 }
             }
         }
@@ -1094,8 +1108,15 @@ struct WeeklyMonthlyCostView: View {
             .sorted()
         costItems = sorted.map { cat in
             let v = totals[cat] ?? 0.0
-            return BudgetItem(category: cat, amount: v == 0.0 ? "" : String(v))
+            return BudgetItem(category: cat, amount: Self.fieldText(v))
         }
+    }
+
+    /// what an amount field shows: "12", "12.50", blank for nothing (never "12.0")
+    static func fieldText(_ amount: Double) -> String {
+        if amount == 0 { return "" }
+        let cents = (amount * 100).rounded()
+        return cents.truncatingRemainder(dividingBy: 100) == 0 ? String(format: "%.0f", cents / 100) : String(format: "%.2f", cents / 100)
     }
 
     private func loadDayCostsIntoCostItems() {
@@ -1111,7 +1132,7 @@ struct WeeklyMonthlyCostView: View {
             .sorted()
         costItems = sorted.map { cat in
             let v = dayCosts[cat] ?? 0.0
-            return BudgetItem(category: cat, amount: v == 0.0 ? "" : String(v))
+            return BudgetItem(category: cat, amount: Self.fieldText(v))
         }
         // a bill reminder brought them here: that category is on the day, ready to type in
         if let category = pendingLogCategory, monthlyPeriod?.periodKey == monthYYYYMM(from: selectedDay) {
@@ -1201,7 +1222,7 @@ struct WeeklyMonthlyCostView: View {
     }
 
     private func acceptRecurringPrompt(_ prompt: RecurringChargePromptModel) async {
-        let dueDate = nextOccurrence(dayOfMonth: prompt.dayOfMonth)
+        let dueDate = SubscriptionItem.nextDue(onDay: prompt.dayOfMonth)
         let newSub = SubscriptionItem(name: prompt.name, cost: "", dueDate: dueDate)
         await upsertSubscriptions([newSub])
         await MainActor.run {
@@ -1334,19 +1355,6 @@ struct WeeklyMonthlyCostView: View {
         center.add(request)
     }
 
-    private func nextOccurrence(dayOfMonth: Int) -> Date {
-        let calendar = Calendar.current
-        let today = Date()
-        var comps = calendar.dateComponents([.year, .month], from: today)
-        let range = calendar.range(of: .day, in: .month, for: today) ?? 1..<28
-        let day = min(max(dayOfMonth, 1), range.count)
-        comps.day = day
-        let thisMonth = calendar.date(from: comps) ?? today
-        if thisMonth >= today { return thisMonth }
-        let nextMonth = calendar.date(byAdding: .month, value: 1, to: thisMonth) ?? thisMonth
-        return nextMonth
-    }
-    
     // MARK: - Income
     private func fetchTakeHomeMonthly() {
         guard let url = URL(string: "\(BackendConfig.baseURLString)/api/llm/budget/last/\(username)") else { return }
@@ -1366,7 +1374,10 @@ struct WeeklyMonthlyCostView: View {
     // MARK: - Feedback
     private func fetchMonthlyFeedback(for date: Date) {
         let month = monthYYYYMM(from: date)
-        guard let url = URL(string: "\(BackendConfig.baseURLString)/api/costs/feedback/\(username)?month=\(month)&compare=\(feedbackCompare.rawValue)")
+        // the month we're in: send today's day, so Biggest changes compares the same days of earlier months
+        let today = Calendar.current.isDate(date, equalTo: Date(), toGranularity: .month)
+            ? "&day=\(Calendar.current.component(.day, from: Date()))" : ""
+        guard let url = URL(string: "\(BackendConfig.baseURLString)/api/costs/feedback/\(username)?month=\(month)&compare=\(feedbackCompare.rawValue)\(today)")
         else { return }
 
         var request = URLRequest(url: url)
@@ -1722,6 +1733,32 @@ struct SubscriptionItem: Identifiable, Codable {
     var pausedForName: String? = nil
 
     var isPaused: Bool { pausedFor != nil }
+
+    /// Subscriptions renew every month on the day they were first due. The saved date stays as that
+    /// anchor (the calendar event and reminder repeat from it); this is the next one, today or later.
+    var nextDueDate: Date { Self.nextDue(after: dueDate) }
+
+    /// `anchor`'s day of the month, next time it comes round (today counts); a day the month doesn't
+    /// have is its last day, and the next month goes back to the anchor's day (31st → Feb 28 → Mar 31)
+    static func nextDue(after anchor: Date, today: Date = Date(), calendar: Calendar = .current) -> Date {
+        let startOfToday = calendar.startOfDay(for: today)
+        if calendar.startOfDay(for: anchor) >= startOfToday { return anchor } // first one is still ahead
+        return nextDue(onDay: calendar.component(.day, from: anchor), today: today, calendar: calendar)
+    }
+
+    /// the next date with this day of the month, today or later
+    static func nextDue(onDay day: Int, today: Date = Date(), calendar: Calendar = .current) -> Date {
+        let startOfToday = calendar.startOfDay(for: today)
+        let thisMonth = calendar.date(from: calendar.dateComponents([.year, .month], from: startOfToday)) ?? startOfToday
+        for offset in 0...1 {
+            guard let month = calendar.date(byAdding: .month, value: offset, to: thisMonth),
+                  let days = calendar.range(of: .day, in: .month, for: month) else { continue }
+            var comps = calendar.dateComponents([.year, .month], from: month)
+            comps.day = min(max(day, 1), days.count)
+            if let date = calendar.date(from: comps), date >= startOfToday { return date }
+        }
+        return startOfToday
+    }
 }
 // Fixed monthly cost item
 struct FixedCostItem: Codable, Identifiable {
@@ -1880,6 +1917,11 @@ struct MonthlyFeedback: Codable {
     let monthsCompared: Int?
     var compare: String? = nil            // "last", "3" or "6"
     var history: [MonthTotal]? = nil      // the 6 months up to this one, oldest first
+    /// this month's savings and investing: not spending, so not in the totals (as on the Costs tab)
+    var savedCurrent: Double? = nil
+    /// a month still going: the day it's up to, and each category against the same days of the compared months
+    var soFarDay: Int? = nil
+    var soFarDeltas: [CategoryDelta]? = nil
 }
 
 struct MonthTotal: Codable, Identifiable {

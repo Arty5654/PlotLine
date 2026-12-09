@@ -25,12 +25,14 @@ enum GroceryCosts {
         return (200...299).contains(status) ? true : nil
     }
 
-    /// Adds `amount` spent on `date` ("yyyy-MM-dd").
-    static func record(_ amount: Double, on date: String) async throws {
+    /// Adds `amount` spent on `date` ("yyyy-MM-dd"). `tripId` makes it count once: retrying with the
+    /// same id after a failure (even one that half worked) doesn't add it again.
+    static func record(_ amount: Double, on date: String, tripId: UUID) async throws {
         guard amount > 0 else { return }
         for type in ["weekly", "monthly"] {
             try await post("/api/costs/add-dated", ["username": username, "type": type, "date": date,
-                                                     "costs": ["Groceries": amount]])
+                                                     "costs": ["Groceries": amount],
+                                                     "entryId": "grocery-trip-\(tripId.uuidString)"])
         }
     }
 

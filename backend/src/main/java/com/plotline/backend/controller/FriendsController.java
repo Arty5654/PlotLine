@@ -31,6 +31,18 @@ public class FriendsController {
         this.friendsService = friendsService;
     }
 
+    // names as people typed them ("ArtyNeon"; optional: web-layer tests have none)
+    @Autowired(required = false)
+    com.plotline.backend.social.DisplayNames names;
+
+    /** the stored (lowercase) names as people typed them, in the same order; matching still ignores case */
+    java.util.List<String> shown(java.util.List<String> usernames) {
+        if (names == null || usernames == null || usernames.isEmpty()) return usernames;
+        java.util.Map<String, String> display = names.lookup(usernames);
+        return usernames.stream().map(u -> u == null ? null : display.getOrDefault(normalize(u), u))
+                .collect(java.util.stream.Collectors.toList());
+    }
+
     /**
      * Create or update a friend request.
      * When the status is "ACCEPTED" or "DECLINED" in the payload,
@@ -67,6 +79,7 @@ public class FriendsController {
     public ResponseEntity<FriendList> getFriendList(@RequestParam String username) {
         try {
             FriendList friendList = friendsService.getFriendList(username);
+            if (friendList != null) friendList.setFriends(shown(friendList.getFriends()));
             return ResponseEntity.ok(friendList);
         } catch (Exception e) {
             log.error("getFriendList failed", e);
@@ -85,6 +98,7 @@ public class FriendsController {
                 requestList.setPendingRequests(requestList.getPendingRequests().stream()
                         .filter(r -> normalize(r).equals(me)).collect(java.util.stream.Collectors.toList()));
             }
+            if (requestList != null) requestList.setPendingRequests(shown(requestList.getPendingRequests()));
             return ResponseEntity.ok(requestList);
         } catch (Exception e) {
             log.error("getFriendRequests failed", e);

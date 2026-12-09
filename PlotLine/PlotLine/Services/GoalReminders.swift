@@ -90,7 +90,7 @@ enum GoalReminders {
     }
 
     static func longTermBody(for goal: LongTermGoal, at date: Date, calendar: Calendar = .current) -> String {
-        let progress = "\(goal.completedSteps) of \(goal.steps.count) steps done"
+        let progress = LongTermGoal.stepsLabel(goal.completedSteps, of: goal.steps.count) + " done"
         guard let target = goal.target else { return goal.steps.isEmpty ? "Reminder for your long-term goal." : progress + "." }
         let when = dueText(target, at: date, calendar: calendar, isDue: "Target date is", wasDue: "Target date was")
         return goal.steps.isEmpty ? when : "\(when) \(progress)."

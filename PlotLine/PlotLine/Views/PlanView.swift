@@ -51,6 +51,9 @@ struct PlanView: View {
         }
         .task { if !model.loaded { await model.load() } }
         .refreshable { await model.load() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+            Task { await model.load(reportErrors: false) }
+        }
         .sheet(item: $editingGoal) { goal in
             SavingsGoalEditor(goal: goal, accounts: model.savingsAccounts,
                               isNew: !model.plan.savingsGoals.contains { $0.id == goal.id },
@@ -343,7 +346,7 @@ struct PlanView: View {
                     Text("\(total.dollars()) across \(debts.count) debt\(debts.count == 1 ? "" : "s")")
                         .font(.title3.weight(.semibold))
                     if let date = best?.payoffDate() {
-                        Text("Debt-free by \(date.formatted(.dateTime.month(.wide).year()))")
+                        Text("Debt-free by \(DebtPayoff.monthLabel(date))")
                             .font(.subheadline)
                             .foregroundColor(PLColor.success)
                     } else {
@@ -453,7 +456,7 @@ struct PlanView: View {
                     PLRow(icon: "gift.fill", tint: .orange, title: "401(k) match explained")
                 }
                 Divider().padding(.leading, 42)
-                NavigationLink { RentCheckView(quiz: model.quiz) } label: {
+                NavigationLink { RentCheckView(quiz: model.quiz, budgetRent: RentCheck.budgetRent(model.monthlyBudget)) } label: {
                     PLRow(icon: "house.fill", tint: .blue, title: "Can I afford this rent?")
                 }
             }

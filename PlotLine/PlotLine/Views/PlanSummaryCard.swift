@@ -52,7 +52,7 @@ struct PlanSummaryCard: View {
                                 Text("Debt").font(.subheadline)
                                 Spacer()
                                 if let date = result.payoffDate() {
-                                    Text("Debt-free by \(date.formatted(.dateTime.month(.abbreviated).year()))")
+                                    Text("Debt-free by \(DebtPayoff.monthLabel(date))")
                                         .font(.subheadline.weight(.semibold)).foregroundColor(PLColor.success)
                                 } else {
                                     Text("Some debts never get paid off").font(.subheadline).foregroundColor(PLColor.danger)

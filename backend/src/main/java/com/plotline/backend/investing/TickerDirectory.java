@@ -68,6 +68,15 @@ public class TickerDirectory {
         return new ArrayList<>(found);
     }
 
+    /**
+     * The holdings in a saved portfolio. The app saves "**VTI - 40%** … Allocation: $40" (from the quiz)
+     * or "**VTI** - 40% - $40.00" (edited), not the "VTI: 40%" people type to rate one; that's read too.
+     */
+    public static List<String> savedHoldings(String portfolioText) {
+        List<String> saved = InvestorFacts.tickers(portfolioText);
+        return saved.isEmpty() ? holdings(portfolioText) : saved;
+    }
+
     /** unknown: not a listed stock or ETF (empty if the directory couldn't be loaded); funds: for the AI to check */
     public Check check(List<String> tickers) {
         Set<String> known = symbols();

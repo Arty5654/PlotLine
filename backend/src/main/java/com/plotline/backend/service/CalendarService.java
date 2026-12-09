@@ -32,6 +32,15 @@ public class CalendarService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.plotline.backend.push.PushService push;
 
+    // names as people typed them, for notification text (optional, like push)
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    com.plotline.backend.social.DisplayNames names;
+
+    /** "artyneon" → "ArtyNeon" in a notification */
+    private String shown(String username) {
+        return names != null && username != null ? names.of(username) : username;
+    }
+
     private void sendPush(String username, String title, String body, String destination) {
         if (push != null) push.send(username, new com.plotline.backend.push.PushService.Message(title, body, destination));
     }
@@ -182,7 +191,7 @@ public class CalendarService {
 
                     // Track invite status on creator's event
                     newEvent.getInviteStatuses().put(normFriend, "pending");
-                    sendPush(normFriend, "Event invite", normUser + " invited you to \"" + newEvent.getTitle() + "\".", "calendar");
+                    sendPush(normFriend, "Event invite", shown(normUser) + " invited you to \"" + newEvent.getTitle() + "\".", "calendar");
                 }
 
                 userProfileService.incrementTrophy(normUser, "friends-invited", newEvent.getInvitedFriends().size());
@@ -295,7 +304,7 @@ public class CalendarService {
                 newFriendEvent.setFriendsCanSee(updated.isFriendsCanSee());
                 friendEvents.add(newFriendEvent);
                 updated.getInviteStatuses().put(friend, "pending");
-                sendPush(friend, "Event invite", normUser + " invited you to \"" + updated.getTitle() + "\".", "calendar");
+                sendPush(friend, "Event invite", shown(normUser) + " invited you to \"" + updated.getTitle() + "\".", "calendar");
             }
 
             saveEventsToS3(friend, friendEvents);
@@ -349,7 +358,7 @@ public class CalendarService {
                 }
                 saveEventsToS3(normCreator, creatorEvents);
                 sendPush(normCreator, accept ? "Invite accepted" : "Invite declined",
-                        normFriend + (accept ? " is going to \"" : " can't make it to \"") + friendEvent.getTitle() + "\".", "calendar");
+                        shown(normFriend) + (accept ? " is going to \"" : " can't make it to \"") + friendEvent.getTitle() + "\".", "calendar");
             }
 
             return true;
@@ -358,7 +367,15 @@ public class CalendarService {
         }
     }
 
+    /** Deletes an event, and the dates changed on their own from it if it repeats ("Delete All Events"). */
     public void deleteEvent(String eventId, String username) throws Exception {
+        deleteOneEvent(eventId, username);
+        for (EventDto event : getEvents(normalize(username))) {
+            if (eventId.equals(event.getDetachedFrom())) deleteOneEvent(event.getId(), username);
+        }
+    }
+
+    private void deleteOneEvent(String eventId, String username) throws Exception {
         String normUser = normalize(username);
         List<EventDto> existing = getEvents(normUser);
 

@@ -67,7 +67,7 @@ class BudgetLinksFeatureTest extends FeatureTestBase {
         JsonNode plan = ok(getAs(me, "/api/plan/{u}", me.name()));
         assertThat(plan.get("extraDebtPayment").asDouble()).isEqualTo(100.0);
         assertThat(plan.get("debts").get(0).get("minPayment").asDouble()).isEqualTo(55.0);
-        assertThat(weekly(me).get("Rent")).isEqualTo(325.0);
+        assertThat(weekly(me).get("Rent")).isEqualTo(300.0); // 1,300 × 12 ÷ 52
     }
 
     @Test
@@ -101,7 +101,7 @@ class BudgetLinksFeatureTest extends FeatureTestBase {
                 .containsEntry("Debt - Visa", 60.0)                                          // the planner's minimum
                 .containsEntry("Savings - Bike", bike)                                       // the goal still saving
                 .containsEntry("Eating Out", 165.0);                                         // its cut still made
-        assertThat(w.get("Rent")).isEqualTo(312.5);                                          // the weekly copy too
+        assertThat(w.get("Rent")).isCloseTo(288.46, org.assertj.core.data.Offset.offset(0.01)); // the weekly copy too (× 12 ÷ 52)
         assertThat(fixed(me)).containsEntry("Rent", 1250.0).containsEntry("Debt - Visa", 60.0);
     }
 

@@ -12,9 +12,18 @@ struct ProfileView: View {
     
     @State private var homeCity: String = ""
 
+    /// the fields as last loaded or saved: Save Changes is on only when something differs (and not
+    /// before the profile has loaded, so blank fields can't be saved over it)
+    @State private var savedFields: ProfileFields?
+    private var currentFields: ProfileFields {
+        ProfileFields(name: displayName, birthday: birthday.map(formatDate), city: homeCity)
+    }
+
     // image fields and overlay
     @State private var profileImageURL: URL?
     @State private var selectedImage: UIImage?
+    @State private var uploadingPhoto = false
+    @State private var choosingPhotoAction = false
     
     @State private var showingImagePicker = false
     @State private var showingChangePasswordSheet = false
@@ -57,7 +66,7 @@ struct ProfileView: View {
                             }
                         }
                         .buttonStyle(PrimaryButton(color: PLColor.success))
-                        .disabled(isUploading)
+                        .disabled(isUploading || !ProfileFields.canSave(currentFields, saved: savedFields))
                         .padding(.top, 4)
                     }
 
@@ -148,7 +157,12 @@ struct ProfileView: View {
             .background(Color(.systemBackground))
             .navigationTitle("Profile")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
         }
+        // a picked photo is saved right away (it used to wait for Save Changes, and was lost without it)
+        .onChange(of: selectedImage) { _, image in if image != nil { uploadPhoto() } }
         .onAppear {
             fetchProfileData()
         }
@@ -218,7 +232,14 @@ struct ProfileView: View {
     // photo (tap to change), name and @username
     private var header: some View {
         VStack(spacing: PLSpacing.sm) {
-            Button { showingImagePicker = true } label: {
+            // with a photo: change it or remove it; without one, straight to the picker
+            Button {
+                if selectedImage != nil || ProfileAPI.hasPhoto(profileImageURL) {
+                    choosingPhotoAction = true
+                } else {
+                    showingImagePicker = true
+                }
+            } label: {
                 ZStack(alignment: .bottomTrailing) {
                     Group {
                         if let selectedImage {
@@ -238,6 +259,7 @@ struct ProfileView: View {
                     .frame(width: 96, height: 96)
                     .clipShape(Circle())
                     .overlay(Circle().stroke(PLColor.cardBorder))
+                    .overlay { if uploadingPhoto { ProgressView().controlSize(.large) } }
 
                     Image(systemName: "camera.fill")
                         .font(.caption.weight(.bold))
@@ -249,6 +271,12 @@ struct ProfileView: View {
                 }
             }
             .accessibilityLabel("Change profile photo")
+            .disabled(uploadingPhoto)
+            .confirmationDialog("Profile Photo", isPresented: $choosingPhotoAction, titleVisibility: .hidden) {
+                Button("Choose Photo") { showingImagePicker = true }
+                Button("Remove Photo", role: .destructive) { removePhoto() }
+                Button("Cancel", role: .cancel) { }
+            }
 
             VStack(spacing: 2) {
                 Text(displayName.isEmpty ? username : displayName)
@@ -294,6 +322,7 @@ struct ProfileView: View {
 
     private func saveProfileChanges() {
         isUploading = true
+        let fields = currentFields
         Task {
             do {
                 try await ProfileAPI.saveProfile(username: self.username,
@@ -301,17 +330,11 @@ struct ProfileView: View {
                                                  birthday: self.birthday.map(formatDate),
                                                  city: self.homeCity)
 
-                if let selectedImage {
-                    let saved = try await ProfileAPI.uploadProfilePicture(image: selectedImage, username: self.username)
-                    DispatchQueue.main.async {
-                        if let url = URL(string: saved) { self.profileImageURL = url }
-                    }
-                }
-
                 DispatchQueue.main.async {
+                    savedFields = fields
                     showSuccessModal = true
                     isUploading = false
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
                         showSuccessModal = false
                         animateSuccess = false
                     }
@@ -320,6 +343,40 @@ struct ProfileView: View {
             } catch {
                 isUploading = false
                 AppBanner.report("save your profile", error, retry: { saveProfileChanges() })
+            }
+        }
+    }
+
+    private func uploadPhoto() {
+        guard let image = selectedImage else { return }
+        uploadingPhoto = true
+        Task {
+            do {
+                let saved = try await ProfileAPI.uploadProfilePicture(image: image, username: self.username)
+                await MainActor.run {
+                    if let url = URL(string: saved) { self.profileImageURL = url }
+                    uploadingPhoto = false
+                }
+            } catch {
+                await MainActor.run { uploadingPhoto = false }
+                AppBanner.report("save your profile photo", error, retry: { uploadPhoto() })
+            }
+        }
+    }
+
+    private func removePhoto() {
+        uploadingPhoto = true
+        Task {
+            do {
+                let address = try await ProfileAPI.removeProfilePicture(username: self.username)
+                await MainActor.run {
+                    selectedImage = nil
+                    profileImageURL = URL(string: address)
+                    uploadingPhoto = false
+                }
+            } catch {
+                await MainActor.run { uploadingPhoto = false }
+                AppBanner.report("remove your profile photo", error, retry: { removePhoto() })
             }
         }
     }
@@ -340,6 +397,7 @@ struct ProfileView: View {
                     self.displayName = profile.name ?? ""
                     self.birthday = parseDate(profile.birthday ?? "")
                     self.homeCity = profile.city ?? ""
+                    self.savedFields = self.currentFields
                     if let urlString = profilePicURL, let url = URL(string: urlString) {
                         self.profileImageURL = url
                     }
@@ -355,6 +413,18 @@ struct ProfileView: View {
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd"
         return formatter.date(from: dateString)
+    }
+}
+
+/// Profile's editable fields, to tell whether anything changed since it was loaded or saved
+struct ProfileFields: Equatable {
+    var name: String
+    var birthday: String?
+    var city: String
+
+    static func canSave(_ current: ProfileFields, saved: ProfileFields?) -> Bool {
+        guard let saved else { return false }
+        return current != saved
     }
 }
 

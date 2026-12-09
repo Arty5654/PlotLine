@@ -63,6 +63,11 @@ struct PlotLineApp: App {
                 .onChange(of: session.authToken) { _, token in
                     if token != nil { WidgetDataWriter.writeCredentials() }
                 }
+                // the calendar loads once the account is fully in (signed in, username known, setup done),
+                // at launch or after signing in
+                .onChange(of: session.isReady, initial: true) { _, ready in
+                    if ready { calendarVM.loadForSignedInUser() }
+                }
                 .onReceive(NotificationCenter.default.publisher(for: .plotlineSessionRejected)) { _ in
                     session.refreshSession()
                 }

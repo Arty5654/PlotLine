@@ -80,6 +80,29 @@ class ProfileFeatureTest extends FeatureTestBase {
         assertThat(upper).isEqualTo(changed);
     }
 
+    @Test
+    @DisplayName("Profile picture: removing it goes back to no picture; only the owner can remove it")
+    void removeProfilePicture() throws Exception {
+        User me = newUser();
+        User other = newUser();
+        String none = ok(getAs(me, "/profile/get-profile-pic").param("username", me.name())).get("profilePicUrl").asText();
+        MockMultipartFile image = new MockMultipartFile("file", "me.jpg", "image/jpeg", picture("jpeg", 200, 200));
+        call(as(me, multipart("/profile/upload-profile-pic").file(image).param("username", me.name())), 200);
+
+        // someone else can't take it down
+        call(as(other, post("/profile/remove-profile-pic").param("username", me.name())), 403);
+        assertThat(ok(getAs(me, "/profile/get-profile-pic").param("username", me.name())).get("profilePicUrl").asText())
+                .startsWith(none + "?v=");
+
+        String removed = call(as(me, post("/profile/remove-profile-pic").param("username", me.name())), 200).asText();
+        assertThat(removed).isEqualTo(none);
+        assertThat(ok(getAs(other, "/profile/get-profile-pic").param("username", me.name())).get("profilePicUrl").asText())
+                .isEqualTo(none);
+
+        // removing when there's none is fine
+        call(as(me, post("/profile/remove-profile-pic").param("username", me.name())), 200);
+    }
+
     // a real picture of the given format and size
     private static byte[] picture(String format, int width, int height) throws Exception {
         java.awt.image.BufferedImage image = new java.awt.image.BufferedImage(width, height, java.awt.image.BufferedImage.TYPE_INT_RGB);

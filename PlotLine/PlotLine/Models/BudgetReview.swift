@@ -117,19 +117,33 @@ enum BudgetReview {
 
         if total > takeHome {
             var need = total - takeHome
-            // trims these lines evenly by up to `available`; returns how much came off
+            // Trims these lines in proportion by whole dollars, up to `available`; returns how much came off.
+            // It takes off exactly the dollars still needed (not a dollar more per line), so the plan
+            // fits without leaving money unassigned.
             func trim(_ lines: [String], available: Double) -> Double {
                 let pool = lines.map { out[$0] ?? 0 }.reduce(0, +)
                 guard pool > 0, available > 0, need > 0 else { return 0 }
-                let target = min(need, available)
-                var cut = 0.0
-                for line in lines {
+                let target = min(need.rounded(.up), available.rounded(.down), pool.rounded(.down))
+                guard target > 0 else { return 0 }
+                // each line's fair share, rounded down, then the dollars left over go to the biggest remainders
+                var cuts = lines.map { line -> (line: String, cut: Double, rest: Double) in
                     let amount = out[line] ?? 0
-                    let reduced = max(0, (amount - amount / pool * target).rounded(.down))
-                    cut += amount - reduced
-                    out[line] = reduced
+                    let ideal = amount / pool * target
+                    let cut = min(ideal.rounded(.down), amount.rounded(.down))
+                    return (line, cut, ideal - cut)
                 }
-                return cut
+                var short = target - cuts.map(\.cut).reduce(0, +)
+                for i in cuts.indices.sorted(by: { cuts[$0].rest > cuts[$1].rest }) where short >= 1 {
+                    guard cuts[i].cut + 1 <= (out[cuts[i].line] ?? 0) else { continue }
+                    cuts[i].cut += 1
+                    short -= 1
+                }
+                var removed = 0.0
+                for c in cuts where c.cut > 0 {
+                    out[c.line] = (out[c.line] ?? 0) - c.cut
+                    removed += c.cut
+                }
+                return removed
             }
             let wants = budget.keys.filter { kind(of: $0) == .want && !locked.contains($0) }.sorted()
             let wantsCut = trim(wants, available: wants.map { out[$0] ?? 0 }.reduce(0, +)) // separate: trim reads `need`

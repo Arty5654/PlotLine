@@ -66,12 +66,14 @@ struct BudgetView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .principal) { Text("Dashboard").font(.headline) } }
+        .toolbar { ToolbarItem(placement: .principal) { Text("Budget").font(.headline) } }
     }
 }
 
 // MARK: - Budgeting Section
 struct BudgetSection: View {
+    /// matches ActionRow's icon column, which grows with the text size
+    @ScaledMetric(relativeTo: .headline) private var rowIconWidth: CGFloat = 24
     @EnvironmentObject var calendarVM: CalendarViewModel
     var openPlan: () -> Void = {}
     @State private var chartType = "Weekly" // or "Monthly"
@@ -80,6 +82,8 @@ struct BudgetSection: View {
     @StateObject private var plan = PlanViewModel()
     
     @State private var hasQuiz: Bool? = nil
+    /// couldn't tell whether there's a budget (offline, server trouble): not the same as having none
+    @State private var quizCheckFailed = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: PLSpacing.lg) {
@@ -91,7 +95,13 @@ struct BudgetSection: View {
             .frame(maxWidth: .infinity, alignment: .leading) // as wide as the cards below it
             .plCard()
 
-            if hasQuiz == false {
+            if quizCheckFailed {
+                LoadFailedView(what: "your budget") {
+                    Task { await checkQuizExists() }
+                    Task { await plan.load(reportErrors: false) }
+                }
+                    .plCard()
+            } else if hasQuiz == false {
                 // No quiz anywhere
                 NavigationLink { BudgetQuizView().environmentObject(calendarVM) } label: {
                     Label("Take the AI Powered Budget Quiz", systemImage: "sparkles")
@@ -140,10 +150,6 @@ struct BudgetSection: View {
                         BudgetInputView().environmentObject(calendarVM)
                     }
                     .buttonStyle(AdaptivePrimaryButton())
-                    ActionRow(title: "Can I Afford It?", system: "cart.badge.questionmark") {
-                        AffordView(model: plan)
-                    }
-                    .buttonStyle(AdaptivePrimaryButton())
                     ActionRow(title: "Track Subscriptions", system: "calendar.badge.clock") {
                         SubsView().environmentObject(calendarVM)
                     }
@@ -156,14 +162,17 @@ struct BudgetSection: View {
                         Task { await startPlaidLink() }
                     } label: {
                         HStack(spacing: PLSpacing.md) {
-                            Image(systemName: "creditcard").frame(width: 20)
+                            Image(systemName: "creditcard").frame(width: rowIconWidth)
                             Text("Track Credit Card Transactions Automatically")
                                 .font(.headline)
                                 //.foregroundColor(colorScheme == .dark ? .white : .primary)
                             Spacer()
-                            Image(systemName: "chevron.right")
-                                .font(.footnote)
-                                //.foregroundColor(colorScheme == .dark ? .white.opacity(0.85) : PLColor.textSecondary)
+                            if bankLinker.isLinking {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Image(systemName: "chevron.right")
+                                    .font(.footnote).foregroundColor(PLColor.textSecondary)
+                            }
                         }
                         .padding(.vertical, 10)
                         .padding(.horizontal, PLSpacing.md)
@@ -172,11 +181,15 @@ struct BudgetSection: View {
                         .overlay(RoundedRectangle(cornerRadius: PLRadius.md).stroke(PLColor.cardBorder))
                     }
                     .buttonStyle(AdaptivePrimaryButton())
+                    .disabled(bankLinker.isLinking)
                 }
             }
         }
         .onAppear { Task { await checkQuizExists() } }
         .task { await plan.load(reportErrors: false) }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+            Task { await plan.load(reportErrors: false) }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .budgetQuizCompleted)) { _ in
             // After the flow finishes, re-check server to flip hasQuiz -> true
             Task { await checkQuizExists() }
@@ -188,30 +201,26 @@ struct BudgetSection: View {
         guard let url = URL(string: "\(BackendConfig.baseURLString)/api/llm/budget/last/\(currentUsername())")
         else { return }
 
-        await MainActor.run { hasQuiz = nil }  // show spinner
+        await MainActor.run { hasQuiz = nil; quizCheckFailed = false }
 
         do {
             var request = URLRequest(url: url)
             BackendConfig.addApiKey(to: &request)
             let (data, resp) = try await URLSession.shared.data(for: request)
-            guard let http = resp as? HTTPURLResponse else {
-                await MainActor.run { hasQuiz = false }
-                return
-            }
-
-            if (200...299).contains(http.statusCode), !data.isEmpty {
-                // File exists and has content
-                await MainActor.run { hasQuiz = true }
-            } else if http.statusCode == 204 {
-                // No content -> no quiz
-                await MainActor.run { hasQuiz = false }
+            let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            if (200...299).contains(status), !data.isEmpty {
+                await MainActor.run { hasQuiz = true } // the quiz's saved answers are there
+            } else if (200...299).contains(status) || status == 404 {
+                await MainActor.run { hasQuiz = false } // the server answers 204 when there's none
             } else {
-                // Any other status, be conservative: treat as absent
-                await MainActor.run { hasQuiz = false }
+                // server trouble isn't "no budget": that would send them to retake the quiz
+                await MainActor.run { quizCheckFailed = true }
+                AppBanner.report("load your budget", URLError(.badServerResponse))
             }
         } catch {
-            // Network problem -> don’t render empty budget UI
-            await MainActor.run { hasQuiz = false }
+            // offline, likewise: say it didn't load rather than offering the first-time quiz
+            if !AppBanner.isCancellation(error) { await MainActor.run { quizCheckFailed = true } }
+            AppBanner.report("load your budget", error)
         }
     }
 
@@ -228,11 +237,13 @@ private struct ActionRow<Destination: View>: View {
     let title: String
     let system: String
     @ViewBuilder var destination: () -> Destination
+    /// the icon's column grows with the text size, so large text doesn't run into the icon
+    @ScaledMetric(relativeTo: .headline) private var iconWidth: CGFloat = 24
 
     var body: some View {
         NavigationLink(destination: destination()) {
             HStack(spacing: PLSpacing.md) {
-                Image(systemName: system).frame(width: 20)
+                Image(systemName: system).frame(width: iconWidth)
                 Text(title).font(.headline)
                 Spacer()
                 Image(systemName: "chevron.right")
@@ -257,11 +268,17 @@ struct SpendingTrendChartView: View {
     @State private var isLoading = false
     @State private var loadError: String?
     @State private var reloadTrigger = UUID() // Used to force reload
+    /// false until the first load; later appearances (back from Monthly Costs, a receipt, the budget) reload
+    @State private var hasAppeared = false
+    /// which chart ("Weekly"/"Monthly") the loaded points and budget belong to: right after switching,
+    /// the other chart's points aren't drawn under this one's labels while it loads
+    @State private var loadedType: String?
 
     // Computed helpers (so the compiler doesn’t choke)
-    private var pts: [TrendPoint] { points }
-    private var target: Double { budgetTarget }
-    private var axisDates: [Date] { points.map { $0.date } }
+    private var shown: [TrendPoint] { loadedType == chartType ? points : [] }
+    private var pts: [TrendPoint] { shown }
+    private var target: Double { loadedType == chartType ? budgetTarget : 0 }
+    private var axisDates: [Date] { shown.map { $0.date } }
 
     private var username: String {
         UserDefaults.standard.string(forKey: "loggedInUsername") ?? "UnknownUser"
@@ -270,18 +287,18 @@ struct SpendingTrendChartView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: PLSpacing.md) {
 
-            if isLoading && points.isEmpty {
+            if isLoading && shown.isEmpty {
                 HStack(spacing: 8) {
                     ProgressView()
                     Text("Loading…").foregroundColor(PLColor.textSecondary)
                 }
             }
 
-            if let loadError, points.isEmpty {
+            if let loadError, shown.isEmpty {
                 Text(loadError).font(.footnote).foregroundColor(PLColor.danger)
             }
 
-            if !points.isEmpty {
+            if !shown.isEmpty {
                 Chart {
                     // Single ForEach with multiple marks keeps type-checker happy
                     ForEach(pts) { p in
@@ -318,12 +335,16 @@ struct SpendingTrendChartView: View {
                             }
                     }
                 }
+                // labels sit centered under their point; without room at the ends, the newest
+                // point's label (which started at its tick) ran past the edge and was dropped
+                .chartXScale(range: .plotDimension(padding: 18))
                 .chartXAxis {
                     AxisMarks(values: axisDates) { value in
                         AxisGridLine()
-                        AxisValueLabel {
+                        AxisValueLabel(anchor: .top, collisionResolution: .disabled) {
                             if let d = value.as(Date.self) {
                                 Text(chartType == "Weekly" ? d.asShortWeek() : d.asShortMonth())
+                                    .font(.caption2)
                             }
                         }
                     }
@@ -337,13 +358,13 @@ struct SpendingTrendChartView: View {
                     .foregroundColor(PLColor.textSecondary)
             }
 
-            if let latest = points.last {
+            if let latest = shown.last {
                 HStack {
                     Text("Latest \(chartType):").foregroundColor(PLColor.textSecondary)
                     Text("$\(latest.total, specifier: "%.2f")").font(.headline)
                     Spacer()
-                    if budgetTarget > 0 {
-                        let delta = latest.total - budgetTarget
+                    if target > 0 {
+                        let delta = latest.total - target
                         Text(delta >= 0 ? "Over by $\(abs(delta), specifier: "%.2f")"
                                         : "Left: $\(abs(delta), specifier: "%.2f")")
                             .font(.subheadline)
@@ -352,16 +373,27 @@ struct SpendingTrendChartView: View {
                 }
             }
         }
-        .task(id: chartType) { await reload() }
-        .task(id: reloadTrigger) { await reload() }
+        // one load per chart type or reload; a newer one cancels an older one still running
+        .task(id: "\(chartType)-\(reloadTrigger)") { await reload() }
+        .onAppear {
+            // Coming back to Budget after changing costs elsewhere: the numbers changed, so load them again
+            // (the first appearance is already covered by the task above).
+            if hasAppeared { reloadTrigger = UUID() }
+            hasAppeared = true
+        }
         .onReceive(NotificationCenter.default.publisher(for: .plaidSynced)) { _ in
             // Reload chart when transactions are synced
+            reloadTrigger = UUID()
+        }
+        // back from the background: spending may have changed on another device or by bank sync
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
             reloadTrigger = UUID()
         }
     }
 
     // MARK: - Data loading
     private func reload() async {
+        let type = chartType
         await MainActor.run {
             isLoading = true
             loadError = nil
@@ -371,10 +403,13 @@ struct SpendingTrendChartView: View {
 
         do {
             let (target, series) = try await (t, s)
+            // a newer load took over (the chart type changed, or Budget came back on screen)
+            if Task.isCancelled { return }
             let sorted = series.sorted { $0.date < $1.date }
             await MainActor.run {
                 self.budgetTarget = target
                 self.points = sorted
+                self.loadedType = type
                 self.isLoading = false
             }
             // Write to widget — use most recent period's spend vs budget
@@ -383,6 +418,7 @@ struct SpendingTrendChartView: View {
             WidgetDataWriter.writeFinancial(period: period, totalSpent: totalSpent, totalBudget: target)
             WidgetDataWriter.reloadWidgets()
         } catch {
+            if Task.isCancelled { return }
             await MainActor.run {
                 self.points = []
                 self.budgetTarget = 0

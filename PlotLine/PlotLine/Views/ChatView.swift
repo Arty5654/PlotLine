@@ -102,6 +102,9 @@ struct ChatView: View {
                 await vm.load()
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+            Task { await vm.load() }
+        }
         .sheet(item: $reactingTo) { msg in
             EmojiPickerView(emojis: allEmojis) { emoji in
                 Task { await vm.react(to: msg, emoji: emoji) }

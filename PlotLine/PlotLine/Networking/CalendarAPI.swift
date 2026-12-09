@@ -32,7 +32,8 @@ struct CalendarAPI {
             location: event.location,
             recurrenceRule: event.recurrenceRule,
             recurrenceEnd: event.recurrenceEnd,
-            excludedDates: event.excludedDates
+            excludedDates: event.excludedDates,
+            detachedFrom: event.detachedFrom
         )
         
         let encoder = JSONEncoder()
@@ -117,7 +118,8 @@ struct CalendarAPI {
             location: event.location,
             recurrenceRule: event.recurrenceRule,
             recurrenceEnd: event.recurrenceEnd,
-            excludedDates: event.excludedDates
+            excludedDates: event.excludedDates,
+            detachedFrom: event.detachedFrom
         )
         
         let encoder = JSONEncoder()

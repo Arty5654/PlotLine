@@ -102,7 +102,29 @@ struct ProfileAPI {
 
     }
 
-    
+
+    /// The server's address always names the picture's file; one that's really there ends in its
+    /// version ("?v=<time saved>"). Without it there's no picture yet (or it was removed).
+    static func hasPhoto(_ url: URL?) -> Bool {
+        guard let url, let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else { return false }
+        return items.contains { $0.name == "v" && !($0.value ?? "").isEmpty }
+    }
+
+    /// back to the placeholder; returns the address with no picture behind it
+    static func removeProfilePicture(username: String) async throws -> String {
+        guard let url = URL(string: "\(baseURL)/profile/remove-profile-pic?username=\(username)") else {
+            throw URLError(.badURL)
+        }
+        var request = URLRequest(url: url)
+        BackendConfig.addApiKey(to: &request)
+        request.httpMethod = "POST"
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            throw URLError(.badServerResponse)
+        }
+        return String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    }
+
     /// the picture with its pixels the right way up (a photo can be stored sideways plus a "rotate me" tag)
     static func upright(_ image: UIImage) -> UIImage {
         guard image.imageOrientation != .up else { return image }

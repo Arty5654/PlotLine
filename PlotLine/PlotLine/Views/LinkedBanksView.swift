@@ -71,6 +71,7 @@ struct LinkedBanksView: View {
     @State private var confirming: LinkedBank?
     @State private var disconnecting: String?    // itemId being disconnected
     @State private var errorMessage: String?
+    @StateObject private var bankLinker = BankLinker()
 
     var body: some View {
         List {
@@ -92,6 +93,13 @@ struct LinkedBanksView: View {
                         .foregroundColor(PLColor.textSecondary)
                     Text("No banks or cards are linked.")
                         .foregroundColor(PLColor.textSecondary)
+                    Text("Link one and PlotLine tracks your spending from its transactions.")
+                        .font(.footnote)
+                        .foregroundColor(PLColor.textSecondary)
+                        .multilineTextAlignment(.center)
+                    linkButton(title: "Link a Bank or Card", prominent: true)
+                        .buttonStyle(.borderedProminent)
+                        .padding(.top, 8)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 24)
@@ -125,6 +133,7 @@ struct LinkedBanksView: View {
                     }
                 }
                 Section {
+                    linkButton(title: "Link Another Bank or Card")
                 } footer: {
                     Text("Disconnecting stops PlotLine from reading that bank and removes our access at Plaid. Transactions already in PlotLine stay. You can link it again anytime.")
                 }
@@ -152,6 +161,22 @@ struct LinkedBanksView: View {
         } message: {
             Text(errorMessage ?? "")
         }
+    }
+
+    /// opens Plaid, the same as Budget → Track Credit Card Transactions; the list reloads once it's linked
+    /// `prominent`: the filled button; a List tints a label's icon blue, which vanishes on a blue button
+    private func linkButton(title: String, prominent: Bool = false) -> some View {
+        Button {
+            Task { await bankLinker.link { Task { await load() } } }
+        } label: {
+            Label {
+                Text(bankLinker.isLinking ? "Opening…" : title)
+            } icon: {
+                Image(systemName: "plus.circle.fill")
+                    .foregroundStyle(prominent ? AnyShapeStyle(.white) : AnyShapeStyle(.tint))
+            }
+        }
+        .disabled(bankLinker.isLinking)
     }
 
     private func load() async {

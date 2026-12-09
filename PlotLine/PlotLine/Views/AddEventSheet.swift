@@ -78,6 +78,13 @@ struct AddEventSheet: View {
         _friendsCanSee = State(initialValue: true)
     }
 
+    /// The repeat rule after the Recurring toggle changes: off is "none"; on keeps a chosen frequency,
+    /// or starts at weekly.
+    static func recurrence(afterToggling on: Bool, from current: String) -> String {
+        guard on else { return "none" }
+        return current == "none" || current.isEmpty ? "weekly" : current
+    }
+
     /// Like Apple Calendar: today starts at the next full hour (2:20 PM → 3:00 PM), any other day at 9:00 AM.
     static func suggestedStart(on day: Date, now: Date = Date()) -> Date {
         let cal = Calendar.current
@@ -238,19 +245,20 @@ struct AddEventSheet: View {
                     if let customRule {
                         Label(customRule.summary, systemImage: "repeat")
                     } else {
-                        Toggle("Recurring Event?", isOn: $isRecurring)
-                            .onChange(of: isRecurring) { _, on in
-                                if !on { recurrence = "none" }
-                                else if recurrence == "none" {
-                                    recurrence = "weekly" // sensible default when turning on
-                                }
-                            }
+                        // The frequency is set in the same step as the toggle: setting it afterwards (onChange)
+                        // let the picker draw once with "none", which matches no row.
+                        Toggle("Recurring Event?", isOn: Binding(
+                            get: { isRecurring },
+                            set: { on in
+                                recurrence = Self.recurrence(afterToggling: on, from: recurrence)
+                                isRecurring = on
+                            }))
                         if isRecurring {
                             Picker("Frequency", selection: $recurrence) {
                                 Text("Every Day").tag("daily")
                                 Text("Every Weekday (Mon–Fri)").tag("weekdays")
                                 Text("Every Week").tag("weekly")
-                                Text("Every other week").tag("biweekly")
+                                Text("Every Other Week").tag("biweekly")
                                 Text("Every Month").tag("monthly")
                                 Text("Every 6 Months").tag("every-6-months")
                                 Text("Every Year").tag("yearly")
@@ -366,7 +374,7 @@ struct AddEventSheet: View {
                 if editingEventId == nil && !publishableFriendCalendars.isEmpty {
                     Section(header: Text("Also Publish To")) {
                         ForEach(publishableFriendCalendars, id: \.self) { friend in
-                            Toggle(friend, isOn: Binding<Bool>(
+                            Toggle(Usernames.shown(friend), isOn: Binding<Bool>(
                                 get: { selectedPublishCalendars.contains(friend) },
                                 set: { on in
                                     if on { selectedPublishCalendars.insert(friend) }
@@ -521,9 +529,13 @@ private extension AddEventSheet {
 
 struct Friend: Identifiable, Equatable {
     let id: String
-    var name: String { id }
+    /// as they typed it ("ArtyNeon"), though invites are stored in lowercase
+    var name: String { Usernames.shown(id) }
 
     init(username: String) {
         self.id = username
     }
+
+    /// the same person whatever the case: an invite saved as "artyneon" is the friend "ArtyNeon"
+    static func == (a: Friend, b: Friend) -> Bool { a.id.lowercased() == b.id.lowercased() }
 }

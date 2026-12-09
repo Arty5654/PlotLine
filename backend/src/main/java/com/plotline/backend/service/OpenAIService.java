@@ -13,13 +13,13 @@ import com.openai.models.responses.Response;
 import com.openai.models.responses.ResponseCreateParams;
 import com.openai.models.responses.ResponseOutputText;
 import com.plotline.backend.dto.DietaryRestrictions;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import io.github.cdimascio.dotenv.Dotenv;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
-import com.plotline.backend.dto.GroceryCostEstimateRequest;
 
 // For images
 //import com.openai.models.shared.Content;
@@ -436,58 +436,51 @@ public class OpenAIService {
       }
   }
 
-  // To esimate costs as soon as user adds groccery item to list
-  public double estimateGroceryCost(GroceryCostEstimateRequest req) throws Exception {
-    String location = req.getLocation() != null
-        ? req.getLocation()
-        : "United States";
+  /**
+   * One grocery item's price as the store sells it, with how many of the item that package holds,
+   * so a list's quantity can be priced in whole packages ("12 taco shells" is one box of 12).
+   */
+  public GroceryPriceCache.PackPrice estimateGroceryPack(String item, String location) throws Exception {
+    String where = location != null && !location.isBlank() ? location : "United States";
+    String userPrompt = """
+        Item: %s
+        Store: a standard supermarket (e.g., Kroger, Walmart, Target) in %s.
 
-    StringBuilder userPrompt = new StringBuilder()
-        .append("Estimate the typical retail price in USD for the following grocery items at a standard supermarket (e.g., Kroger, Walmart, Target) in ")
-        .append(location)
-        .append(".\n\n")
-        .append("Rules:\n")
-        .append("- Use current average retail prices for name-brand or common store-brand products\n")
-        .append("- Do NOT use bulk-store prices (Costco, Sam's Club)\n")
-        .append("- Account for the quantity specified\n")
-        .append("- Price each item the way it is sold in the store. Foods usually cooked at home (pasta, rice, raw meat, vegetables) are priced as the uncooked package, even if the name says cooked (\"Pasta, cooked\" is a box of dry pasta). Items sold ready-made (rotisserie chicken, deli items, cooked shrimp) are priced as sold\n")
-        .append("- Be consistent — the same item should always return a similar price\n\n")
-        .append("Items:\n");
+        price: the typical retail price in USD of ONE package of this item, as it is usually sold.
+        - Use current average retail prices for name-brand or common store-brand products.
+        - Do NOT use bulk-store prices (Costco, Sam's Club).
+        - Foods usually cooked at home (pasta, rice, raw meat, vegetables) are priced as the uncooked package, even if the name says cooked ("Pasta, cooked" is a box of dry pasta). Items sold ready-made (rotisserie chicken, deli items, cooked shrimp) are priced as sold.
+        - Be consistent: the same item should always get a similar price.
 
-    for (var item : req.getItems()) {
-        userPrompt
-            .append("- ")
-            .append(item.getQuantity())
-            .append(" x ")
-            .append(item.getName())
-            .append("\n");
-    }
+        count: how many of the item that one package holds, counted the way a recipe or shopping list counts it.
+        A box of taco shells holds 12, a carton of eggs 12, a bag of hamburger buns 8, a box of lasagna noodles about 18.
+        Use 1 when the item is sold one at a time (a tomato, an avocado, a gallon of milk, a jar of salsa)
+        or by weight (ground beef, cheese, bananas).
+        """.formatted(item, where);
 
     ResponseCreateParams params = ResponseCreateParams.builder()
         .model(ChatModel.GPT_4O_MINI)
         .instructions("""
             You are a grocery price estimator. Your job is to return realistic, consistent retail prices.
-            Respond with ONLY a single plain-text decimal number rounded to 2 decimal places (e.g., 4.99).
-            No dollar sign, no text, no explanation. Just the number.
+            Respond with ONLY a JSON object like {"price": 2.49, "count": 12}.
+            No dollar sign, no other text, no explanation.
             """)
-        .input(userPrompt.toString())
+        .input(userPrompt)
         .build();
 
     Response resp = openAIClient.responses().create(params);
-    ResponseOutputText rot = resp
-        .output()
-        .get(0)
-        .message()
-        .get()
-        .content()
-        .get(0)
-        .asOutputText();
+    String text = resp.output().get(0).message().get().content().get(0).asOutputText().text();
+    return parsePackPrice(text);
+  }
 
-    String text = rot.text().trim();
-    // Strip any stray quotes or code fences
-    text = text.replaceAll("```", "").replaceAll("\"", "").trim();
-    return Double.parseDouble(text);
-}
+  /** {"price": 2.49, "count": 12}, also inside a code fence; a bare number is a price for one */
+  static GroceryPriceCache.PackPrice parsePackPrice(String text) throws Exception {
+    String body = text.replaceAll("```(json)?", "").trim();
+    if (!body.startsWith("{")) return new GroceryPriceCache.PackPrice(Double.parseDouble(body.replace("\"", "").replace("$", "").trim()), 1);
+    JsonNode node = new ObjectMapper().readTree(body);
+    if (!node.path("price").isNumber()) throw new IllegalArgumentException("no price in " + body);
+    return new GroceryPriceCache.PackPrice(node.get("price").asDouble(), node.path("count").asInt(1));
+  }
 
 
   public String generateBudget(String userMessage) {
@@ -512,6 +505,13 @@ public class OpenAIService {
     }
 
   }
+
+  /**
+   * What a generated grocery item's quantity means. Prices are quantity x (whole packs), so a recipe
+   * amount in quantity ("15" for a 15 oz tub) priced fifteen tubs. GroceryQuantity also catches that.
+   */
+  static final String QUANTITY_RULE = """
+      - quantity (int): How many to buy. Count pieces only for things bought and used one by one       (6 eggs, 12 taco shells, 2 tomatoes, 4 burger buns). For anything measured by weight or volume, or sold       in a box, bag, jar, can, tub or bottle (cheese, ricotta, pasta, lasagna noodles, rice, flour, sauces,       spices, oil, milk), quantity is the number of packages to buy, usually 1. Never put ounces, grams, cups       or spoons in quantity; put the amount in notes.""";
 
   public String generateGroceryListFromMeal(String mealName, DietaryRestrictions dietaryRestrictions) {
     try {
@@ -575,10 +575,13 @@ public class OpenAIService {
 
             Each grocery item should include:
             - name (string): The name of the ingredient, in PROPER CASE
-            - quantity (int): Number of the item to buy at the store
-            - notes (string): Optional measurement info or special instructions
+            %s
+            - notes (string): The amount the recipe needs or the package size, or special instructions
 
-            Example grocery item: {"name": "Chicken breast", "quantity": 1, "notes": "1 pound"}
+            Example grocery items:
+            {"name": "Chicken breast", "quantity": 1, "notes": "1 pound"}
+            {"name": "Ricotta cheese", "quantity": 1, "notes": "15 oz container"}
+            {"name": "Lasagna noodles", "quantity": 1, "notes": "1 box (12 noodles)"}
 
             Example: {"items": [{"name": "Eggs", "quantity": 6}, {"name": "Milk", "quantity": 1}],
                       "meal": {"mealName": "Scrambled Eggs", "ingredients": ["4 eggs", "2 tbsp milk"],
@@ -586,7 +589,7 @@ public class OpenAIService {
                                "optionalToppings": ["Chives"]}}
 
             Respond with ONLY the JSON with no additional text, explanation, or formatting.
-            """.formatted(dietaryPrefix);
+            """.formatted(dietaryPrefix, QUANTITY_RULE);
 
         ResponseCreateParams params = ResponseCreateParams.builder()
             .input(mealName)
@@ -760,6 +763,7 @@ public class OpenAIService {
           .input(userMessage)
           .instructions(systemMessage)
           .model(ChatModel.GPT_4O_MINI)
+          .temperature(0.0)   // the same holdings get the same score, not B+ one day and B- the next
           .build();
 
       Response response = openAIClient.responses().create(params);
@@ -854,15 +858,17 @@ public class OpenAIService {
                 {
                     "title": "Ingredients for [MEAL NAME]",
                     "items": [
-                        {"name": "Item name", "quantity": 1, "notes": "Optional measurement or instructions"},
-                        {"name": "Another item", "quantity": 2, "notes": "1 pound"}
+                        {"name": "Item name", "quantity": 1, "notes": "The amount needed or the package size"},
+                        {"name": "Ricotta cheese", "quantity": 1, "notes": "15 oz container"},
+                        {"name": "Eggs", "quantity": 6, "notes": "large"}
                     ]
                 }
 
+                Each item's %s
                 Ensure all grocery item quantities are natural numbers greater than 0 (e.g., 1, 2, 3, etc.).
                 Ensure all grocery items are in proper case, and provide useful notes.
                 Respond with ONLY the JSON with no additional text, explanation, or formatting.
-                """.formatted(dietaryPrefix, goal);
+                """.formatted(dietaryPrefix, goal, QUANTITY_RULE.substring(2));
 
             ResponseCreateParams params = ResponseCreateParams.builder()
                 .input(goal)
