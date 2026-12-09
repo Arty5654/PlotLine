@@ -185,230 +185,11 @@ struct AddEventSheet: View {
         return recurrence != original.recurrence || recurrenceEndKey != original.recurrenceEnd
     }
 
+    // body is split into one property per section: as one expression it took the
+    // type checker over 13 s, and CI's older Xcode gives up on expressions like that
     var body: some View {
         NavigationStack {
-            Form {
-                if let importedFrom {
-                    Section {
-                        Label("From \(importedFrom). Change the title, time, place or repeat there. Reminders, invited friends and who can see it are set here.",
-                              systemImage: "lock")
-                            .font(.footnote)
-                            .foregroundColor(.secondary)
-                    }
-                }
-
-                // Event type
-                if importedFrom == nil {
-                Section(header: Text("Event Type")) {
-                    Toggle("Subscription", isOn: $isSubscription)
-                        .onChange(of: isSubscription) { _, on in
-                            if on {
-                                isRecurring = true
-                                recurrence = "monthly"
-                            }
-                        }
-                    if isSubscription {
-                        HStack {
-                            Text("$")
-                                .foregroundColor(.secondary)
-                            TextField("Monthly cost", text: $monthlyCost)
-                                .keyboardType(.decimalPad)
-                        }
-                    }
-                }
-                }
-
-                // Event detail fields
-                Section(header: Text("Event Details")) {
-                    TextField("Title", text: $title)
-                    if !isSubscription {
-                        TextField("Description", text: $description)
-                        TextField("Location", text: $location)
-                            .textContentType(.fullStreetAddress)
-                    }
-                }
-                .disabled(importedFrom != nil)
-
-                // Date selection fields
-                Section(header: Text("Dates & Times")) {
-                    Toggle("Multiple Days?", isOn: $isRange)
-                    DatePicker("Start", selection: $startDate, displayedComponents: [.date, .hourAndMinute])
-
-                    if isRange {
-                        DatePicker("End", selection: $endDate, in: startDate..., displayedComponents: [.date, .hourAndMinute])
-                    }
-                }
-                .disabled(importedFrom != nil)
-
-                // Recurrence options
-                Section(header: Text("Repeat")) {
-                    if let customRule {
-                        Label(customRule.summary, systemImage: "repeat")
-                    } else {
-                        // The frequency is set in the same step as the toggle: setting it afterwards (onChange)
-                        // let the picker draw once with "none", which matches no row.
-                        Toggle("Recurring Event?", isOn: Binding(
-                            get: { isRecurring },
-                            set: { on in
-                                recurrence = Self.recurrence(afterToggling: on, from: recurrence)
-                                isRecurring = on
-                            }))
-                        if isRecurring {
-                            Picker("Frequency", selection: $recurrence) {
-                                Text("Every Day").tag("daily")
-                                Text("Every Weekday (Mon–Fri)").tag("weekdays")
-                                Text("Every Week").tag("weekly")
-                                Text("Every Other Week").tag("biweekly")
-                                Text("Every Month").tag("monthly")
-                                Text("Every 6 Months").tag("every-6-months")
-                                Text("Every Year").tag("yearly")
-                            }
-                            Toggle("End Repeat", isOn: $endsOnDate)
-                            if endsOnDate {
-                                DatePicker("Last Day", selection: $repeatEnd, in: startDate..., displayedComponents: .date)
-                            }
-                        }
-                    }
-                }
-                .disabled(importedFrom != nil)
-
-
-                Section(header: Text("Invite Friends")) {
-                    // Button to toggle the friend dropdown
-                    Button(action: {
-                        withAnimation {
-                            showFriendDropdown.toggle()
-                        }
-                    }) {
-                        HStack {
-                            Text("Invite Friends")
-                                .font(.headline)
-                                .foregroundColor(.primary)
-                            Spacer()
-                            Image(systemName: showFriendDropdown ? "chevron.up" : "chevron.down")
-                                .foregroundColor(.secondary)
-                        }
-                        .padding(.vertical, 6)
-                    }
-
-                    if showFriendDropdown {
-                        let availableFriends = friendVM.friends
-                            .map { Friend(username: $0) }
-                            .filter { !$0.id.contains("-creator-user-") && !selectedFriends.contains($0) }
-
-                        if availableFriends.isEmpty {
-                            Text(friendVM.friends.isEmpty ? "No friends added yet" : "All friends already invited")
-                                .font(.subheadline)
-                                .foregroundColor(.secondary)
-                                .padding(.vertical, 8)
-                        } else {
-                            VStack(spacing: 0) {
-                                Divider()
-                                ScrollView {
-                                    VStack(spacing: 0) {
-                                        ForEach(availableFriends) { friend in
-                                            Button(action: {
-                                                withAnimation {
-                                                    selectedFriends.append(friend)
-                                                }
-                                            }) {
-                                                HStack {
-                                                    Text(friend.name)
-                                                        .foregroundColor(.primary)
-                                                    Spacer()
-                                                    Image(systemName: "plus.circle.fill")
-                                                        .foregroundColor(PLColor.tint)
-                                                }
-                                                .padding(.vertical, 8)
-                                                .padding(.horizontal, 12)
-                                            }
-                                            .buttonStyle(PlainButtonStyle())
-                                            Divider()
-                                        }
-                                    }
-                                }
-                                .frame(maxHeight: 150)
-                            }
-                        }
-                    }
-
-                    if !selectedFriends.isEmpty {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
-                                ForEach(selectedFriends) { friend in
-                                    HStack(spacing: 4) {
-                                        Text(friend.name)
-                                            .font(.subheadline)
-                                            .foregroundColor(.primary)
-                                        Button(action: {
-                                            withAnimation {
-                                                if let index = selectedFriends.firstIndex(of: friend) {
-                                                    selectedFriends.remove(at: index)
-                                                }
-                                            }
-                                        }) {
-                                            Image(systemName: "xmark.circle.fill")
-                                                .foregroundColor(.red)
-                                                .font(.system(size: 14, weight: .bold))
-                                        }
-                                    }
-                                    .padding(.vertical, 6)
-                                    .padding(.horizontal, 10)
-                                    .background(
-                                        Capsule()
-                                            .fill(Color.gray.opacity(0.2))
-                                    )
-                                }
-                            }
-                            .padding(.vertical, 4)
-                        }
-                    }
-                }
-
-                // Friends visibility
-                Section(header: Text("Visibility")) {
-                    Toggle("Friends can see this event", isOn: $friendsCanSee)
-                }
-
-                // Publish to friend calendars (only for new events, only when access exists)
-                if editingEventId == nil && !publishableFriendCalendars.isEmpty {
-                    Section(header: Text("Also Publish To")) {
-                        ForEach(publishableFriendCalendars, id: \.self) { friend in
-                            Toggle(Usernames.shown(friend), isOn: Binding<Bool>(
-                                get: { selectedPublishCalendars.contains(friend) },
-                                set: { on in
-                                    if on { selectedPublishCalendars.insert(friend) }
-                                    else { selectedPublishCalendars.remove(friend) }
-                                }
-                            ))
-                        }
-                    }
-                }
-
-                // Notifications
-                Section(header: Text("Reminders")) {
-                    ForEach(reminderOptions) { opt in
-                        Toggle(isOn: Binding<Bool>(
-                            get: { selectedReminders.contains(opt.secondsBefore) },
-                            set: { isOn in
-                                if isOn {
-                                    selectedReminders.insert(opt.secondsBefore)
-                                    // asks the first time; if notifications are off, explains how to turn them on
-                                    Task {
-                                        if !(await NotificationPermission.ensure(for: "event reminders")) {
-                                            selectedReminders.remove(opt.secondsBefore)
-                                        }
-                                    }
-                                } else {
-                                    selectedReminders.remove(opt.secondsBefore)
-                                }
-                            }
-                        )) {
-                            Text(opt.label)
-                        }
-                    }
-                }
-            }
+            form
             .tint(.blue)
             .scrollDismissesKeyboard(.interactively)
             .onAppear {
@@ -422,16 +203,8 @@ struct AddEventSheet: View {
                 leading: Button("Cancel") {
                     presentationMode.wrappedValue.dismiss()
                 },
-                trailing: Button("Save") {
-                    if importedFrom == nil && hasDuplicateTitle {
-                        showDuplicateAlert = true
-                    } else if let original, original.isRepeating, importedFrom == nil {
-                        showScopeChoice = true // this date, or every date?
-                    } else {
-                        save(scope: .allEvents)
-                    }
-                }
-                .disabled(!canSave)
+                trailing: Button("Save") { saveTapped() }
+                    .disabled(!canSave)
             )
             .confirmationDialog("This is a repeating event.", isPresented: $showScopeChoice, titleVisibility: .visible) {
                 if !repeatChanged {
@@ -451,6 +224,277 @@ struct AddEventSheet: View {
             }
         }
         .tint(PLColor.accent)
+    }
+
+    private var form: some View {
+        Form {
+            importedNote
+            eventTypeSection
+            detailsSection
+            datesSection
+            repeatSection
+            inviteSection
+            visibilitySection
+            publishSection
+            remindersSection
+        }
+    }
+
+    private func saveTapped() {
+        if importedFrom == nil && hasDuplicateTitle {
+            showDuplicateAlert = true
+        } else if let original, original.isRepeating, importedFrom == nil {
+            showScopeChoice = true // this date, or every date?
+        } else {
+            save(scope: .allEvents)
+        }
+    }
+
+    @ViewBuilder
+    private var importedNote: some View {
+        if let importedFrom {
+            Section {
+                Label("From \(importedFrom). Change the title, time, place or repeat there. Reminders, invited friends and who can see it are set here.",
+                      systemImage: "lock")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var eventTypeSection: some View {
+        // Event type
+        if importedFrom == nil {
+            Section(header: Text("Event Type")) {
+                Toggle("Subscription", isOn: $isSubscription)
+                    .onChange(of: isSubscription) { _, on in
+                        if on {
+                            isRecurring = true
+                            recurrence = "monthly"
+                        }
+                    }
+                if isSubscription {
+                    HStack {
+                        Text("$")
+                            .foregroundColor(.secondary)
+                        TextField("Monthly cost", text: $monthlyCost)
+                            .keyboardType(.decimalPad)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var detailsSection: some View {
+        // Event detail fields
+        Section(header: Text("Event Details")) {
+            TextField("Title", text: $title)
+            if !isSubscription {
+                TextField("Description", text: $description)
+                TextField("Location", text: $location)
+                    .textContentType(.fullStreetAddress)
+            }
+        }
+        .disabled(importedFrom != nil)
+    }
+
+    @ViewBuilder
+    private var datesSection: some View {
+        // Date selection fields
+        Section(header: Text("Dates & Times")) {
+            Toggle("Multiple Days?", isOn: $isRange)
+            DatePicker("Start", selection: $startDate, displayedComponents: [.date, .hourAndMinute])
+
+            if isRange {
+                DatePicker("End", selection: $endDate, in: startDate..., displayedComponents: [.date, .hourAndMinute])
+            }
+        }
+        .disabled(importedFrom != nil)
+    }
+
+    @ViewBuilder
+    private var repeatSection: some View {
+        // Recurrence options
+        Section(header: Text("Repeat")) {
+            if let customRule {
+                Label(customRule.summary, systemImage: "repeat")
+            } else {
+                // The frequency is set in the same step as the toggle: setting it afterwards (onChange)
+                // let the picker draw once with "none", which matches no row.
+                Toggle("Recurring Event?", isOn: Binding(
+                    get: { isRecurring },
+                    set: { on in
+                        recurrence = Self.recurrence(afterToggling: on, from: recurrence)
+                        isRecurring = on
+                    }))
+                if isRecurring {
+                    Picker("Frequency", selection: $recurrence) {
+                        Text("Every Day").tag("daily")
+                        Text("Every Weekday (Mon–Fri)").tag("weekdays")
+                        Text("Every Week").tag("weekly")
+                        Text("Every Other Week").tag("biweekly")
+                        Text("Every Month").tag("monthly")
+                        Text("Every 6 Months").tag("every-6-months")
+                        Text("Every Year").tag("yearly")
+                    }
+                    Toggle("End Repeat", isOn: $endsOnDate)
+                    if endsOnDate {
+                        DatePicker("Last Day", selection: $repeatEnd, in: startDate..., displayedComponents: .date)
+                    }
+                }
+            }
+        }
+        .disabled(importedFrom != nil)
+    }
+
+    @ViewBuilder
+    private var inviteSection: some View {
+        Section(header: Text("Invite Friends")) {
+            // Button to toggle the friend dropdown
+            Button(action: {
+                withAnimation {
+                    showFriendDropdown.toggle()
+                }
+            }) {
+                HStack {
+                    Text("Invite Friends")
+                        .font(.headline)
+                        .foregroundColor(.primary)
+                    Spacer()
+                    Image(systemName: showFriendDropdown ? "chevron.up" : "chevron.down")
+                        .foregroundColor(.secondary)
+                }
+                .padding(.vertical, 6)
+            }
+
+            if showFriendDropdown {
+                let availableFriends = friendVM.friends
+                    .map { Friend(username: $0) }
+                    .filter { !$0.id.contains("-creator-user-") && !selectedFriends.contains($0) }
+
+                if availableFriends.isEmpty {
+                    Text(friendVM.friends.isEmpty ? "No friends added yet" : "All friends already invited")
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
+                        .padding(.vertical, 8)
+                } else {
+                    VStack(spacing: 0) {
+                        Divider()
+                        ScrollView {
+                            VStack(spacing: 0) {
+                                ForEach(availableFriends) { friend in
+                                    Button(action: {
+                                        withAnimation {
+                                            selectedFriends.append(friend)
+                                        }
+                                    }) {
+                                        HStack {
+                                            Text(friend.name)
+                                                .foregroundColor(.primary)
+                                            Spacer()
+                                            Image(systemName: "plus.circle.fill")
+                                                .foregroundColor(PLColor.tint)
+                                        }
+                                        .padding(.vertical, 8)
+                                        .padding(.horizontal, 12)
+                                    }
+                                    .buttonStyle(PlainButtonStyle())
+                                    Divider()
+                                }
+                            }
+                        }
+                        .frame(maxHeight: 150)
+                    }
+                }
+            }
+
+            if !selectedFriends.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(selectedFriends) { friend in
+                            HStack(spacing: 4) {
+                                Text(friend.name)
+                                    .font(.subheadline)
+                                    .foregroundColor(.primary)
+                                Button(action: {
+                                    withAnimation {
+                                        if let index = selectedFriends.firstIndex(of: friend) {
+                                            selectedFriends.remove(at: index)
+                                        }
+                                    }
+                                }) {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .foregroundColor(.red)
+                                        .font(.system(size: 14, weight: .bold))
+                                }
+                            }
+                            .padding(.vertical, 6)
+                            .padding(.horizontal, 10)
+                            .background(
+                                Capsule()
+                                    .fill(Color.gray.opacity(0.2))
+                            )
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var visibilitySection: some View {
+        // Friends visibility
+        Section(header: Text("Visibility")) {
+            Toggle("Friends can see this event", isOn: $friendsCanSee)
+        }
+    }
+
+    @ViewBuilder
+    private var publishSection: some View {
+        // Publish to friend calendars (only for new events, only when access exists)
+        if editingEventId == nil && !publishableFriendCalendars.isEmpty {
+            Section(header: Text("Also Publish To")) {
+                ForEach(publishableFriendCalendars, id: \.self) { friend in
+                    Toggle(Usernames.shown(friend), isOn: Binding<Bool>(
+                        get: { selectedPublishCalendars.contains(friend) },
+                        set: { on in
+                            if on { selectedPublishCalendars.insert(friend) }
+                            else { selectedPublishCalendars.remove(friend) }
+                        }
+                    ))
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var remindersSection: some View {
+        // Notifications
+        Section(header: Text("Reminders")) {
+            ForEach(reminderOptions) { opt in
+                Toggle(isOn: Binding<Bool>(
+                    get: { selectedReminders.contains(opt.secondsBefore) },
+                    set: { isOn in
+                        if isOn {
+                            selectedReminders.insert(opt.secondsBefore)
+                            // asks the first time; if notifications are off, explains how to turn them on
+                            Task {
+                                if !(await NotificationPermission.ensure(for: "event reminders")) {
+                                    selectedReminders.remove(opt.secondsBefore)
+                                }
+                            }
+                        } else {
+                            selectedReminders.remove(opt.secondsBefore)
+                        }
+                    }
+                )) {
+                    Text(opt.label)
+                }
+            }
+        }
     }
 
     private func save(scope: CalendarViewModel.RepeatScope) {
